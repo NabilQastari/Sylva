@@ -1,29 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 116" width="760" height="116" role="img" aria-label="S.Y.L.V.A.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 156" width="760" height="156" role="img" aria-label="S.Y.L.V.A">
   <defs>
     <linearGradient id="sylvaTitleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#C8B6E8"/>
-      <stop offset="52%" stop-color="#9A82CC"/>
-      <stop offset="100%" stop-color="#6F57A8"/>
+      <stop offset="0%" stop-color="#CBB7F2"/>
+      <stop offset="48%" stop-color="#967AD6"/>
+      <stop offset="100%" stop-color="#6144A3"/>
     </linearGradient>
-    <linearGradient id="accentBarGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <linearGradient id="dotGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C8B6EE"/>
+      <stop offset="100%" stop-color="#7E64BE"/>
+    </linearGradient>
+    <linearGradient id="accentRule" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#9A82CC" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#9A82CC" stop-opacity="0.85"/>
+      <stop offset="25%" stop-color="#9A82CC" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#B9A4EC" stop-opacity="0.95"/>
+      <stop offset="75%" stop-color="#9A82CC" stop-opacity="0.45"/>
       <stop offset="100%" stop-color="#9A82CC" stop-opacity="0"/>
     </linearGradient>
+    <filter id="softTitleShadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#20243D" flood-opacity="0.22"/>
+    </filter>
   </defs>
-  <text x="380" y="68"
+
+  <!-- Subtle eyebrow pill with mini Midnight Navy Capsule Visor emblem -->
+  <g transform="translate(268, 12)">
+    <rect x="0" y="0" width="224" height="24" rx="12" fill="#9A82CC" fill-opacity="0.14" stroke="#9A82CC" stroke-opacity="0.28" stroke-width="1"/>
+    <g transform="translate(12, 5.5)">
+      <rect x="0" y="0" width="20" height="13" rx="6.5" fill="#20243D"/>
+      <rect x="5" y="4" width="3" height="5" rx="1.5" fill="#EAE7F2"/>
+      <rect x="12" y="4" width="3" height="5" rx="1.5" fill="#EAE7F2"/>
+    </g>
+    <text x="126" y="15.5"
+          text-anchor="middle"
+          font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"
+          font-size="10"
+          font-weight="700"
+          letter-spacing="1.6"
+          fill="#9B86CF">WINDOWS VISUAL ASSISTANT</text>
+  </g>
+
+  <!-- Large typographic wordmark: S.Y.L.V.A (no trailing dot) -->
+  <text x="380" y="102"
         text-anchor="middle"
         font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"
-        font-size="64"
+        font-size="68"
         font-weight="800"
-        letter-spacing="10"
-        fill="url(#sylvaTitleGrad)">S.Y.L.V.A.</text>
-  <rect x="210" y="80" width="340" height="2" rx="1" fill="url(#accentBarGrad)"/>
-  <text x="380" y="103"
+        letter-spacing="8"
+        filter="url(#softTitleShadow)"
+        fill="url(#sylvaTitleGrad)">S.Y.L.V.A</text>
+
+  <!-- Tapered divider + clean non-technical subtitle -->
+  <rect x="170" y="116" width="420" height="2" rx="1" fill="url(#accentRule)"/>
+  <circle cx="380" cy="117" r="3" fill="url(#dotGrad)"/>
+  <text x="380" y="142"
         text-anchor="middle"
         font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"
         font-size="14"
         font-weight="600"
-        letter-spacing="1.4"
-        fill="#8E7DB8">Screen-Yielding Lightweight Visual Assistant  ·  A.S.M.I.R. Family</text>
+        letter-spacing="0.8"
+        fill="#8E7DBA">Screen-Yielding Lightweight Visual Assistant</text>
 </svg>

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/companion/sylva_title.svg" alt="S.Y.L.V.A." width="720" />
+<img src="assets/companion/sylva_title.svg" alt="S.Y.L.V.A" width="720" />
 
 <br/>
 
@@ -10,11 +10,11 @@
 
 ---
 
-**S.Y.L.V.A.** *(Screen-Yielding Lightweight Visual Assistant)* adalah asisten visual ringan untuk Windows yang membantu memahami apa yang sedang tampil di layar dengan cepat tanpa mengganggu fokusmu.
+**S.Y.L.V.A** *(Screen-Yielding Lightweight Visual Assistant)* adalah asisten visual ringan untuk Windows yang membantu memahami apa yang sedang tampil di layar dengan cepat tanpa mengganggu fokusmu.
 
-Sebagai bagian dari keluarga **A.S.M.I.R.** *(Adaptive System for Management, Intelligence, and Response)*, S.Y.L.V.A. berfokus pada **analisis visual dan diskusi Read-Only** — membaca, menjelaskan, dan membantu dengan aman tanpa mengambil alih kontrol perangkat.
+S.Y.L.V.A bekerja secara **Read-Only** — membaca layar, menjelaskan inti jawaban, dan membantu diskusi ringan dengan aman tanpa mengambil alih kontrol perangkat.
 
-## Apa yang Bisa Dilakukan S.Y.L.V.A.?
+## Apa yang Bisa Dilakukan S.Y.L.V.A?
 
 - **Analisis Layar Sekejap** — Tangkap konteks layar aktif lewat satu shortcut dan dapatkan ringkasan jawaban yang langsung ke inti.
 - **Quick Prompt & Quick Chat** — Kirim pertanyaan singkat tentang layar saat ini, atau buka ruang obrolan santai (termasuk tempel gambar langsung dari clipboard).
