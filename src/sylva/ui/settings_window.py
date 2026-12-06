@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Callable
+import threading
+from typing import Any, Callable
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -16,16 +17,25 @@ from PySide6.QtWidgets import (
 )
 
 from sylva import config as config_mod
+from sylva.brain.agy_adapter import (
+    QuotaSnapshot,
+    fetch_agy_usage_quota,
+    model_matches_quota_group,
+)
 from sylva.config import AppConfig, OperatingMode, VisualMode
 from sylva.system.hotkeys import parse_hotkey
 from sylva.ui.theme import (
+    BG_KEYCAP,
+    BG_RAISED,
     BG_RAISED_HOVER,
+    BG_RAISED_PRESSED,
     SHADOW_MARGIN,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     BorderlessCard,
     BorderlessToggle,
+    InnerShadowWell,
     ModeDot,
     attach_soft_drop_shadow,
     make_borderless_combo,
@@ -75,6 +85,42 @@ IMAGE_WIDTH_CHOICES: list[tuple[str, str]] = [
 ]
 
 
+def _quota_fill_hex(remaining_pct: int) -> str:
+    if remaining_pct >= 50:
+        return "#4cc38a"
+    if remaining_pct >= 20:
+        return "#e6a23c"
+    return "#e5484d"
+
+
+class _QuotaBar(QWidget):
+    """Calm borderless horizontal pill meter showing remaining quota percentage."""
+
+    def __init__(self, remaining_fraction: float, remaining_pct: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._fraction = max(0.0, min(1.0, float(remaining_fraction)))
+        self._fill = QColor(_quota_fill_hex(remaining_pct))
+        self.setFixedHeight(7)
+        self.setMinimumWidth(80)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        w = float(self.width())
+        h = float(self.height())
+        r = h / 2.0
+
+        painter.setBrush(QColor(BG_KEYCAP))
+        painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
+
+        if self._fraction > 0.0 and w > 0.0:
+            fill_w = max(h, w * self._fraction)
+            painter.setBrush(self._fill)
+            painter.drawRoundedRect(QRectF(0.0, 0.0, min(w, fill_w), h), r, r)
+
+
 class SettingsWindow(QWidget):
     """Draggable borderless Settings panel matching the quiet graphite shadow aesthetic."""
 
@@ -84,11 +130,23 @@ class SettingsWindow(QWidget):
         current_mode: OperatingMode,
         autostart_enabled: bool,
         on_save: Callable[[AppConfig, bool], None],
+        quota_fetcher: Callable[[], QuotaSnapshot] | None = None,
+        auto_load_quota: bool = True,
     ) -> None:
         super().__init__(None)
         self._base_config = config.model_copy(deep=True)
         self._on_save = on_save
+        self._quota_fetcher = quota_fetcher
         self._drag_offset: QPoint | None = None
+        self._closing = False
+        self._quota_request_seq = 0
+        self._quota_pending: dict[str, Any] | None = None
+        self._last_quota_snapshot: QuotaSnapshot | None = None
+        self._quota_active_pills: list[tuple[str, QLabel]] = []
+
+        self._quota_timer = QTimer(self)
+        self._quota_timer.setInterval(80)
+        self._quota_timer.timeout.connect(self._poll_quota_result)
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -143,6 +201,66 @@ class SettingsWindow(QWidget):
         body_layout.setContentsMargins(0, 4, 8, 4)
         body_layout.setSpacing(16)
 
+        # --- Group A: Kuota Token Akun ---
+        g_quota = QVBoxLayout()
+        g_quota.setSpacing(8)
+        quota_hdr = QHBoxLayout()
+        quota_hdr.setSpacing(8)
+        quota_title_lbl = QLabel("Kuota Token Akun")
+        quota_title_lbl.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+            "font-size: 12px; font-weight: 600;"
+        )
+        quota_hdr.addWidget(quota_title_lbl)
+        quota_hdr.addStretch(1)
+
+        self.quota_status_lbl = QLabel("Memuat...")
+        self.quota_status_lbl.setStyleSheet(
+            f"color: {TEXT_MUTED}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
+        )
+        quota_hdr.addWidget(self.quota_status_lbl)
+
+        self.quota_refresh_btn = QPushButton("Muat ulang")
+        self.quota_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quota_refresh_btn.setFixedHeight(22)
+        self.quota_refresh_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {BG_RAISED}; color: {TEXT_SECONDARY}; "
+            "border: none; border-radius: 6px; padding: 0 9px; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500; }}"
+            f"QPushButton:hover {{ background-color: {BG_RAISED_HOVER}; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:pressed {{ background-color: {BG_RAISED_PRESSED}; }}"
+            f"QPushButton:disabled {{ color: {TEXT_MUTED}; }}"
+        )
+        self.quota_refresh_btn.clicked.connect(self.refresh_quota)
+        quota_hdr.addWidget(self.quota_refresh_btn)
+        g_quota.addLayout(quota_hdr)
+
+        self.quota_well = InnerShadowWell(radius=10, parent=body)
+        quota_well_layout = QVBoxLayout(self.quota_well)
+        quota_well_layout.setContentsMargins(14, 12, 14, 12)
+        quota_well_layout.setSpacing(10)
+
+        self.quota_message_lbl = QLabel("Memuat sisa kuota akun agy...", self.quota_well)
+        self.quota_message_lbl.setWordWrap(True)
+        self.quota_message_lbl.setStyleSheet(
+            f"color: {TEXT_MUTED}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px;"
+        )
+        quota_well_layout.addWidget(self.quota_message_lbl)
+
+        self.quota_groups_host = QWidget(self.quota_well)
+        self.quota_groups_host.setStyleSheet("background: transparent; border: none;")
+        self._quota_groups_layout = QVBoxLayout(self.quota_groups_host)
+        self._quota_groups_layout.setContentsMargins(0, 0, 0, 0)
+        self._quota_groups_layout.setSpacing(12)
+        self.quota_groups_host.setVisible(False)
+        quota_well_layout.addWidget(self.quota_groups_host)
+
+        g_quota.addWidget(self.quota_well)
+        body_layout.addLayout(g_quota)
+
         # --- Group 0: Visual Mode ---
         g0 = self._section("Visual Mode")
         self.combo_visual_mode = make_borderless_combo(VISUAL_MODE_CHOICES, config.visual_mode.value)
@@ -178,6 +296,7 @@ class SettingsWindow(QWidget):
         # --- Group 2: Model & Kecepatan ---
         g2 = self._section("Model & Kecepatan")
         self.combo_model = make_borderless_combo(MODEL_CHOICES, config.model)
+        self.combo_model.currentIndexChanged.connect(lambda *_: self._refresh_active_quota_pills())
         self.combo_mode = make_borderless_combo(available_mode_choices(), config.default_mode.value)
         self.combo_width = make_borderless_combo(IMAGE_WIDTH_CHOICES, str(config.capture.max_image_width))
         self.toggle_skip_uia = BorderlessToggle(config.capture.skip_uia_in_read_only)
@@ -275,7 +394,7 @@ class SettingsWindow(QWidget):
 
         root_layout.addLayout(footer)
 
-        card_w, card_h = 540, 580
+        card_w, card_h = 540, 620
         self.resize(card_w + SHADOW_MARGIN * 2, card_h + SHADOW_MARGIN * 2)
 
         screen = QGuiApplication.primaryScreen()
@@ -284,6 +403,9 @@ class SettingsWindow(QWidget):
             x = geom.x() + max(16, (geom.width() - self.width()) // 2)
             y = geom.y() + max(16, (geom.height() - self.height()) // 2)
             self.move(x, y)
+
+        if auto_load_quota:
+            self.refresh_quota()
 
     @staticmethod
     def _section(title: str) -> QVBoxLayout:
@@ -403,6 +525,173 @@ class SettingsWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._drag_offset = None
 
+    def refresh_quota(self) -> None:
+        """Query account token quota asynchronously without blocking the Qt UI thread."""
+        if self._closing:
+            return
+
+        if self._quota_fetcher is None and self._base_config.ai_provider != "agy_cli":
+            self.quota_status_lbl.setText("Non-agy")
+            self.quota_groups_host.setVisible(False)
+            self.quota_message_lbl.setText("Indikator kuota tersedia saat provider agy CLI aktif.")
+            self.quota_message_lbl.setVisible(True)
+            self.quota_refresh_btn.setEnabled(False)
+            return
+
+        self._quota_request_seq += 1
+        seq = self._quota_request_seq
+        fetcher = self._quota_fetcher or (lambda: fetch_agy_usage_quota(self._base_config.agy_path))
+        slot: dict[str, Any] = {"seq": seq, "done": False, "snapshot": None}
+        self._quota_pending = slot
+
+        self.quota_status_lbl.setText("Memuat...")
+        self.quota_refresh_btn.setEnabled(False)
+        if self._last_quota_snapshot is None:
+            self.quota_groups_host.setVisible(False)
+            self.quota_message_lbl.setText("Memuat sisa kuota akun agy...")
+            self.quota_message_lbl.setVisible(True)
+
+        def _worker() -> None:
+            try:
+                snap = fetcher()
+            except Exception as exc:
+                snap = QuotaSnapshot(ok=False, error=f"Gagal memuat kuota ({exc}).")
+            slot["snapshot"] = snap
+            slot["done"] = True
+
+        threading.Thread(target=_worker, daemon=True, name="SylvaQuotaFetch").start()
+        self._quota_timer.start()
+
+    def _poll_quota_result(self) -> None:
+        slot = self._quota_pending
+        if self._closing or slot is None:
+            self._quota_timer.stop()
+            return
+        if not slot.get("done"):
+            return
+
+        self._quota_timer.stop()
+        if slot.get("seq") != self._quota_request_seq:
+            return
+
+        self._quota_pending = None
+        self.quota_refresh_btn.setEnabled(True)
+        snap = slot.get("snapshot")
+        if isinstance(snap, QuotaSnapshot):
+            self.apply_quota_snapshot(snap)
+
+    def apply_quota_snapshot(self, snapshot: QuotaSnapshot) -> None:
+        """Render parsed quota pools inside the Account Quota card."""
+        if self._closing:
+            return
+
+        if not snapshot.ok or not snapshot.groups:
+            self._last_quota_snapshot = None
+            self.quota_status_lbl.setText("Tidak tersedia")
+            self.quota_groups_host.setVisible(False)
+            self.quota_message_lbl.setText(snapshot.error or "Data kuota akun belum tersedia.")
+            self.quota_message_lbl.setVisible(True)
+            return
+
+        self._last_quota_snapshot = snapshot
+        self.quota_status_lbl.setText(
+            f"Diperbarui {snapshot.fetched_at}" if snapshot.fetched_at else "Aktif"
+        )
+        self.quota_message_lbl.setVisible(False)
+        self._clear_quota_groups()
+
+        for group in snapshot.groups:
+            grp_widget = QWidget(self.quota_groups_host)
+            grp_widget.setStyleSheet("background: transparent; border: none;")
+            grp_layout = QVBoxLayout(grp_widget)
+            grp_layout.setContentsMargins(0, 0, 0, 0)
+            grp_layout.setSpacing(6)
+
+            hdr_row = QHBoxLayout()
+            hdr_row.setSpacing(8)
+            grp_lbl = QLabel(group.name, grp_widget)
+            grp_lbl.setStyleSheet(
+                f"color: {TEXT_PRIMARY}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+                "font-size: 12px; font-weight: 600;"
+            )
+            hdr_row.addWidget(grp_lbl)
+
+            active_pill = QLabel("Model aktif", grp_widget)
+            active_pill.setStyleSheet(
+                "background-color: #1e2a36; color: #5ca8e6; "
+                "border: none; border-radius: 5px; padding: 1px 7px; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+                "font-size: 10px; font-weight: 600;"
+            )
+            hdr_row.addWidget(active_pill)
+            hdr_row.addStretch(1)
+            self._quota_active_pills.append((group.raw_name or group.name, active_pill))
+            grp_layout.addLayout(hdr_row)
+
+            for bucket in group.buckets:
+                b_row = QHBoxLayout()
+                b_row.setSpacing(8)
+
+                b_lbl = QLabel(bucket.label, grp_widget)
+                b_lbl.setFixedWidth(64)
+                b_lbl.setStyleSheet(
+                    f"color: {TEXT_SECONDARY}; border: none; background: transparent; "
+                    "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
+                )
+                b_row.addWidget(b_lbl)
+
+                bar = _QuotaBar(bucket.remaining_fraction, bucket.remaining_pct, grp_widget)
+                b_row.addWidget(bar, stretch=1)
+
+                pct_color = "#e5484d" if bucket.remaining_pct < 20 else TEXT_PRIMARY
+                pct_lbl = QLabel(f"{bucket.remaining_pct}%", grp_widget)
+                pct_lbl.setFixedWidth(36)
+                pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                pct_lbl.setStyleSheet(
+                    f"color: {pct_color}; border: none; background: transparent; "
+                    "font-family: 'Cascadia Mono', 'Consolas', monospace; "
+                    "font-size: 11px; font-weight: 600;"
+                )
+                b_row.addWidget(pct_lbl)
+
+                reset_lbl = QLabel(bucket.reset_summary, grp_widget)
+                reset_lbl.setFixedWidth(114)
+                reset_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                reset_lbl.setStyleSheet(
+                    f"color: {TEXT_MUTED}; border: none; background: transparent; "
+                    "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 10px;"
+                )
+                b_row.addWidget(reset_lbl)
+
+                grp_layout.addLayout(b_row)
+
+            self._quota_groups_layout.addWidget(grp_widget)
+
+        self._refresh_active_quota_pills()
+        self.quota_groups_host.setVisible(True)
+
+    def _clear_quota_groups(self) -> None:
+        self._quota_active_pills.clear()
+        while self._quota_groups_layout.count():
+            item = self._quota_groups_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _refresh_active_quota_pills(self) -> None:
+        selected_model = str(self.combo_model.currentData() or self.combo_model.currentText() or "")
+        for group_name, pill in self._quota_active_pills:
+            pill.setVisible(model_matches_quota_group(selected_model, group_name))
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._closing = True
+        self._quota_timer.stop()
+        self._quota_pending = None
+        super().closeEvent(event)
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self.raise_()
@@ -414,10 +703,16 @@ def show_settings_window(
     current_mode: OperatingMode,
     autostart_enabled: bool,
     on_save: Callable[[AppConfig, bool], None],
+    quota_fetcher: Callable[[], QuotaSnapshot] | None = None,
+    auto_load_quota: bool = True,
 ) -> SettingsWindow:
     """Open or focus the borderless Settings window on the Qt UI thread."""
     if _ACTIVE_SETTINGS:
         existing = _ACTIVE_SETTINGS[-1]
+        if quota_fetcher is not None:
+            existing._quota_fetcher = quota_fetcher
+        if auto_load_quota:
+            existing.refresh_quota()
         existing.show()
         existing.raise_()
         existing.activateWindow()
@@ -428,6 +723,8 @@ def show_settings_window(
         current_mode=current_mode,
         autostart_enabled=autostart_enabled,
         on_save=on_save,
+        quota_fetcher=quota_fetcher,
+        auto_load_quota=auto_load_quota,
     )
     _ACTIVE_SETTINGS.append(win)
     win.destroyed.connect(lambda *_: _ACTIVE_SETTINGS.remove(win) if win in _ACTIVE_SETTINGS else None)

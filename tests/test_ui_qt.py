@@ -10,10 +10,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect
 
+from sylva.brain.agy_adapter import QuotaBucket, QuotaGroup, QuotaSnapshot
 from sylva.config import OperatingMode, load_config
 from sylva.ui.detail_popup import show_detail_popup
 from sylva.ui.quick_prompt import show_quick_prompt_bar
-from sylva.ui.settings_window import show_settings_window
+from sylva.ui.settings_window import _QuotaBar, show_settings_window
 from sylva.ui.theme import BorderlessCard, InnerShadowWell
 
 
@@ -93,6 +94,7 @@ def test_settings_window_toggle_validation_and_save(qt_app: QApplication, tmp_pa
         current_mode=OperatingMode.READ_ONLY,
         autostart_enabled=False,
         on_save=lambda new_cfg, auto: saved.append((new_cfg, auto)),
+        auto_load_quota=False,
     )
     assert bool(win.windowFlags() & Qt.WindowType.FramelessWindowHint)
     assert win.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -123,3 +125,84 @@ def test_settings_window_toggle_validation_and_save(qt_app: QApplication, tmp_pa
     assert new_cfg.concise_direct_answer is False
     assert new_cfg.hotkeys.open_settings == "Ctrl+Alt+K"
     assert auto is True
+
+
+def test_settings_window_account_quota_indicator(qt_app: QApplication, tmp_path: Path) -> None:
+    cfg = load_config(root_dir=tmp_path)
+    snapshots = [
+        QuotaSnapshot(
+            ok=True,
+            fetched_at="16:25",
+            groups=(
+                QuotaGroup(
+                    name="Gemini Models",
+                    raw_name="Gemini Models",
+                    buckets=(
+                        QuotaBucket("gemini-5h", "5 Jam", "5h", 65, 0.65, reset_summary="Reset 1 jam 59 mnt"),
+                        QuotaBucket("gemini-weekly", "Mingguan", "weekly", 91, 0.91, reset_summary="Reset 6 hari"),
+                    ),
+                ),
+                QuotaGroup(
+                    name="Claude & GPT",
+                    raw_name="Claude and GPT models",
+                    buckets=(
+                        QuotaBucket("3p-5h", "5 Jam", "5h", 100, 1.0, reset_summary="Penuh"),
+                        QuotaBucket("3p-weekly", "Mingguan", "weekly", 18, 0.18, reset_summary="Reset 5 hari"),
+                    ),
+                ),
+            ),
+        ),
+        QuotaSnapshot(ok=False, error="Sesi agy berakhir."),
+    ]
+    call_count = 0
+
+    def fake_fetcher() -> QuotaSnapshot:
+        nonlocal call_count
+        snap = snapshots[min(call_count, len(snapshots) - 1)]
+        call_count += 1
+        return snap
+
+    win = show_settings_window(
+        config=cfg,
+        current_mode=OperatingMode.READ_ONLY,
+        autostart_enabled=False,
+        on_save=lambda *_args: None,
+        quota_fetcher=fake_fetcher,
+    )
+
+    for _ in range(30):
+        qt_app.processEvents()
+        if not win._quota_timer.isActive():
+            break
+        qt_app.thread().msleep(20)
+
+    assert call_count == 1
+    assert win.quota_groups_host.isVisibleTo(win) is True
+    assert win.quota_message_lbl.isVisibleTo(win) is False
+    assert win.quota_status_lbl.text() == "Diperbarui 16:25"
+    assert len(win.quota_groups_host.findChildren(_QuotaBar)) == 4
+
+    pills = dict(win._quota_active_pills)
+    assert pills["Gemini Models"].isVisibleTo(win.quota_groups_host) is True
+    assert pills["Claude and GPT models"].isVisibleTo(win.quota_groups_host) is False
+
+    claude_idx = win.combo_model.findData("claude-sonnet-5-5-medium")
+    assert claude_idx >= 0
+    win.combo_model.setCurrentIndex(claude_idx)
+    qt_app.processEvents()
+    assert pills["Gemini Models"].isVisibleTo(win.quota_groups_host) is False
+    assert pills["Claude and GPT models"].isVisibleTo(win.quota_groups_host) is True
+
+    win.quota_refresh_btn.click()
+    for _ in range(30):
+        qt_app.processEvents()
+        if not win._quota_timer.isActive():
+            break
+        qt_app.thread().msleep(20)
+
+    assert call_count == 2
+    assert win.quota_groups_host.isVisibleTo(win) is False
+    assert win.quota_message_lbl.isVisibleTo(win) is True
+    assert win.quota_message_lbl.text() == "Sesi agy berakhir."
+    win.close()
+    qt_app.processEvents()

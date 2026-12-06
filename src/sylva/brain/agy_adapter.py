@@ -9,6 +9,8 @@ import logging
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -25,6 +27,202 @@ from sylva.brain.base import (
 )
 
 logger = logging.getLogger("sylva.brain.agy")
+
+
+@dataclass(frozen=True)
+class QuotaBucket:
+    """Single quota window bucket (5h or weekly) reported by `agy usage --json`."""
+
+    id: str
+    label: str
+    window: str
+    remaining_pct: int
+    remaining_fraction: float
+    reset_time: str = ""
+    reset_summary: str = ""
+
+
+@dataclass(frozen=True)
+class QuotaGroup:
+    """Model quota group returned by `agy usage --json`."""
+
+    name: str
+    raw_name: str
+    buckets: tuple[QuotaBucket, ...]
+
+
+@dataclass(frozen=True)
+class QuotaSnapshot:
+    """Parsed account quota snapshot from `agy usage --json`."""
+
+    ok: bool
+    groups: tuple[QuotaGroup, ...] = ()
+    error: str = ""
+    fetched_at: str = ""
+
+
+def _extract_json_payload(stdout_text: str) -> dict[str, Any]:
+    for line in reversed(stdout_text.splitlines()):
+        clean = line.strip()
+        if clean.startswith("{") and clean.endswith("}"):
+            return json.loads(clean)
+    return json.loads(stdout_text)
+
+
+def _format_quota_reset_summary(
+    reset_time: str,
+    remaining_pct: int,
+    now_utc: datetime | None = None,
+) -> str:
+    clean = (reset_time or "").strip()
+    if remaining_pct >= 100 or clean.startswith("1970-01-01"):
+        return "Penuh"
+    if not clean:
+        return ""
+    try:
+        iso_str = clean[:-1] + "+00:00" if clean.endswith("Z") else clean
+        target = datetime.fromisoformat(iso_str)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+
+    ref_now = now_utc or datetime.now(timezone.utc)
+    delta_secs = int((target - ref_now).total_seconds())
+    if delta_secs <= 0:
+        return "Segera reset"
+
+    total_mins = delta_secs // 60
+    days, rem_mins = divmod(total_mins, 24 * 60)
+    hours, mins = divmod(rem_mins, 60)
+    if days >= 1:
+        return f"Reset {days} hari {hours} jam" if hours else f"Reset {days} hari"
+    if hours >= 1:
+        return f"Reset {hours} jam {mins} mnt" if mins else f"Reset {hours} jam"
+    if mins >= 1:
+        return f"Reset {mins} mnt"
+    return "Reset < 1 mnt"
+
+
+def _normalize_group_name(raw_name: str) -> str:
+    clean = (raw_name or "").strip()
+    if clean.lower() == "claude and gpt models":
+        return "Claude & GPT"
+    return clean or "Model"
+
+
+def _normalize_bucket_label(window: str, raw_name: str) -> str:
+    win = (window or "").strip().lower()
+    if win == "5h":
+        return "5 Jam"
+    if win == "weekly":
+        return "Mingguan"
+    return (raw_name or window or "Kuota").strip()
+
+
+def model_matches_quota_group(model_id: str, group_name: str) -> bool:
+    """Return True if the selected model ID consumes quota from `group_name`."""
+    m = (model_id or "").strip().lower()
+    g = (group_name or "").strip().lower()
+    if "gemini" in g:
+        return "gemini" in m or "orchestrator" in m
+    if "claude" in g or "gpt" in g:
+        return "claude" in m or "gpt" in m
+    return False
+
+
+def parse_agy_usage_json(raw_stdout: str, now_utc: datetime | None = None) -> QuotaSnapshot:
+    """Parse stdout from `agy usage --json` into a clean QuotaSnapshot."""
+    text = (raw_stdout or "").strip()
+    if not text:
+        return QuotaSnapshot(ok=False, error="Output kuota agy kosong.")
+    try:
+        payload = _extract_json_payload(text)
+    except Exception as exc:
+        return QuotaSnapshot(ok=False, error=f"Format kuota tidak valid ({exc}).")
+
+    status = str(payload.get("status", "") or "").strip().upper()
+    if status and status != "SUCCESS":
+        err_msg = str(payload.get("error") or payload.get("response") or status).strip()
+        return QuotaSnapshot(ok=False, error=err_msg[:140])
+
+    raw_groups = ((payload.get("command") or {}).get("data") or {}).get("groups") or []
+    groups: list[QuotaGroup] = []
+    for raw_grp in raw_groups:
+        if not isinstance(raw_grp, dict):
+            continue
+        raw_name = str(raw_grp.get("name", "") or "").strip()
+        buckets: list[QuotaBucket] = []
+        for raw_bkt in raw_grp.get("buckets") or []:
+            if not isinstance(raw_bkt, dict):
+                continue
+            try:
+                frac = float(raw_bkt.get("remaining_fraction", 0.0))
+            except (TypeError, ValueError):
+                frac = 0.0
+            frac = max(0.0, min(1.0, frac))
+            pct = max(0, min(100, int(round(frac * 100.0))))
+            window = str(raw_bkt.get("window", "") or "").strip()
+            reset_time = str(raw_bkt.get("reset_time", "") or "").strip()
+            buckets.append(
+                QuotaBucket(
+                    id=str(raw_bkt.get("id", "") or window),
+                    label=_normalize_bucket_label(window, str(raw_bkt.get("name", "") or "")),
+                    window=window,
+                    remaining_pct=pct,
+                    remaining_fraction=frac,
+                    reset_time=reset_time,
+                    reset_summary=_format_quota_reset_summary(reset_time, pct, now_utc=now_utc),
+                )
+            )
+        if buckets:
+            groups.append(
+                QuotaGroup(
+                    name=_normalize_group_name(raw_name),
+                    raw_name=raw_name,
+                    buckets=tuple(buckets),
+                )
+            )
+
+    if not groups:
+        return QuotaSnapshot(ok=False, error="Data grup kuota tidak ditemukan.")
+
+    local_now = now_utc.astimezone() if now_utc is not None else datetime.now()
+    return QuotaSnapshot(
+        ok=True,
+        groups=tuple(groups),
+        fetched_at=local_now.strftime("%H:%M"),
+    )
+
+
+def fetch_agy_usage_quota(agy_path: str = "", timeout_seconds: float = 12.0) -> QuotaSnapshot:
+    """Query `agy usage --json` synchronously (safe to call from a background worker thread)."""
+    try:
+        exe_path = find_agy_executable(agy_path)
+    except FileNotFoundError:
+        return QuotaSnapshot(ok=False, error="agy CLI belum terpasang atau belum login.")
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(
+            [exe_path, "usage", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(2.0, float(timeout_seconds)),
+            creationflags=creationflags,
+        )
+    except subprocess.TimeoutExpired:
+        return QuotaSnapshot(ok=False, error="Permintaan kuota agy melewati batas waktu.")
+    except Exception as exc:
+        return QuotaSnapshot(ok=False, error=f"Gagal mengecek kuota agy ({exc}).")
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        return QuotaSnapshot(ok=False, error=detail[:140])
+
+    return parse_agy_usage_json(proc.stdout)
 
 
 def find_agy_executable(configured_path: str = "") -> str:
@@ -469,11 +667,7 @@ class AgyCliBrain:
 
     @staticmethod
     def _extract_cli_json(stdout_text: str) -> dict:
-        for line in reversed(stdout_text.splitlines()):
-            line = line.strip()
-            if line.startswith("{") and line.endswith("}"):
-                return json.loads(line)
-        return json.loads(stdout_text)
+        return _extract_json_payload(stdout_text)
 
     async def _analyze_via_oneshot_cli(self, request: AnalysisRequest) -> AnalysisResult:
         exe_path = find_agy_executable(self.agy_path)
