@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 116" width="760" height="116" role="img" aria-label="S.Y.L.V.A.">
+  <defs>
+    <linearGradient id="sylvaTitleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C8B6E8"/>
+      <stop offset="52%" stop-color="#9A82CC"/>
+      <stop offset="100%" stop-color="#6F57A8"/>
+    </linearGradient>
+    <linearGradient id="accentBarGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#9A82CC" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#9A82CC" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#9A82CC" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <text x="380" y="68"
+        text-anchor="middle"
+        font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"
+        font-size="64"
+        font-weight="800"
+        letter-spacing="10"
+        fill="url(#sylvaTitleGrad)">S.Y.L.V.A.</text>
+  <rect x="210" y="80" width="340" height="2" rx="1" fill="url(#accentBarGrad)"/>
+  <text x="380" y="103"
+        text-anchor="middle"
+        font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"
+        font-size="14"
+        font-weight="600"
+        letter-spacing="1.4"
+        fill="#8E7DB8">Screen-Yielding Lightweight Visual Assistant  ·  A.S.M.I.R. Family</text>
+</svg>
