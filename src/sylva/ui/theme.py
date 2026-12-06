@@ -62,6 +62,10 @@ class BorderlessCard(QFrame):
         self._radius = radius
         self._top_color = QColor("#1c1c20")
         self._bottom_color = QColor(BG_PANEL)
+        self._tail_enabled = False
+        self._tail_side = "bottom"
+        self._tail_offset = 48.0
+        self._tail_height = 10.0
         self.setObjectName("BorderlessCard")
         self.setStyleSheet("QFrame#BorderlessCard { border: none; background: transparent; }")
 
@@ -70,19 +74,80 @@ class BorderlessCard(QFrame):
         self._bottom_color = QColor(bottom_hex)
         self.update()
 
+    def set_speech_tail(self, enabled: bool, side: str = "bottom", offset: float = 48.0) -> None:
+        self._tail_enabled = bool(enabled)
+        self._tail_side = side
+        self._tail_offset = float(offset)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect())
-        path = QPainterPath()
-        path.addRoundedRect(rect, self._radius, self._radius)
-        painter.setClipPath(path)
 
-        # Subtle vertical tonal shift within surface ramp (no border)
-        grad = QLinearGradient(0, 0, 0, rect.height())
+        if not self._tail_enabled:
+            path = QPainterPath()
+            path.addRoundedRect(rect, self._radius, self._radius)
+            painter.setClipPath(path)
+
+            # Subtle vertical tonal shift within surface ramp (no border)
+            grad = QLinearGradient(0, 0, 0, rect.height())
+            grad.setColorAt(0.0, self._top_color)
+            grad.setColorAt(1.0, self._bottom_color)
+            painter.fillPath(path, grad)
+            return
+
+        w = rect.width()
+        h = rect.height()
+        th = self._tail_height
+        bx = th if self._tail_side == "left" else 0.0
+        by = th if self._tail_side == "top" else 0.0
+        bw = w - (th if self._tail_side in ("left", "right") else 0.0)
+        bh = h - (th if self._tail_side in ("top", "bottom") else 0.0)
+
+        body_path = QPainterPath()
+        body_path.addRoundedRect(bx, by, bw, bh, float(self._radius), float(self._radius))
+
+        tail_path = QPainterPath()
+        if self._tail_side == "bottom":
+            pad_x = min(20.0, bw * 0.32)
+            tx = max(bx + pad_x, min(bx + bw - pad_x, self._tail_offset))
+            base_y = by + bh - 2.0
+            tail_path.moveTo(tx - 9.0, base_y)
+            tail_path.quadTo(tx - 2.2, base_y + th, tx, base_y + th)
+            tail_path.quadTo(tx + 2.2, base_y + th, tx + 9.0, base_y)
+            tail_path.closeSubpath()
+        elif self._tail_side == "top":
+            pad_x = min(20.0, bw * 0.32)
+            tx = max(bx + pad_x, min(bx + bw - pad_x, self._tail_offset))
+            base_y = by + 2.0
+            tail_path.moveTo(tx - 9.0, base_y)
+            tail_path.quadTo(tx - 2.2, base_y - th, tx, base_y - th)
+            tail_path.quadTo(tx + 2.2, base_y - th, tx + 9.0, base_y)
+            tail_path.closeSubpath()
+        elif self._tail_side == "right":
+            pad_y = min(18.0, bh * 0.32)
+            ty = max(by + pad_y, min(by + bh - pad_y, self._tail_offset))
+            base_x = bx + bw - 2.0
+            tail_path.moveTo(base_x, ty - 8.0)
+            tail_path.quadTo(base_x + th, ty - 2.0, base_x + th, ty)
+            tail_path.quadTo(base_x + th, ty + 2.0, base_x, ty + 8.0)
+            tail_path.closeSubpath()
+        elif self._tail_side == "left":
+            pad_y = min(18.0, bh * 0.32)
+            ty = max(by + pad_y, min(by + bh - pad_y, self._tail_offset))
+            base_x = bx + 2.0
+            tail_path.moveTo(base_x, ty - 8.0)
+            tail_path.quadTo(base_x - th, ty - 2.0, base_x - th, ty)
+            tail_path.quadTo(base_x - th, ty + 2.0, base_x, ty + 8.0)
+            tail_path.closeSubpath()
+
+        unified = body_path.united(tail_path)
+        grad = QLinearGradient(QPointF(0, by), QPointF(0, by + bh))
         grad.setColorAt(0.0, self._top_color)
         grad.setColorAt(1.0, self._bottom_color)
-        painter.fillPath(path, grad)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.fillPath(unified, grad)
 
 
 class InnerShadowWell(QFrame):

@@ -18,13 +18,16 @@ from sylva.capture.uia import WindowContextSnapshot
 from sylva.config import OperatingMode, VisualMode, load_config
 from sylva.ui.companion_bubbles import (
     BUBBLE_BG_TOP,
+    BUBBLE_CTA_BG,
     BUBBLE_WELL_BG,
     CompanionMicroBubble,
     CompanionOutputBubble,
+    CompanionPromptBubble,
     compute_anchored_pos,
     compute_output_duration_ms,
 )
 from sylva.ui.detail_popup import show_detail_popup
+from sylva.ui.quick_chat import QuickChatWindow
 from sylva.ui.companion_renderer import CompanionRenderer, CompanionState, build_pose_for_state
 from sylva.ui.companion_widget import (
     DesktopCompanionWidget,
@@ -155,6 +158,62 @@ def test_bubble_smart_anchoring_and_hover_protection(qt_app: QApplication) -> No
     assert detail.card._top_color.name().lower() == BUBBLE_BG_TOP.lower()
     assert detail.well._bg_color.name().lower() == BUBBLE_WELL_BG.lower()
     detail.close()
+
+
+def test_redesigned_output_prompt_and_opsi1_chat_bubbles(qt_app: QApplication) -> None:
+    anchor = QRect(900, 520, 56, 62)
+
+    # 1. Output Analisis Layar strips boilerplate title and shows pill actions
+    out = CompanionOutputBubble()
+    out.show_output(
+        title="SYLVA: Jawaban Siap",
+        summary="Tombol Simpan nonaktif karena format email salah.",
+        anchor_rect=anchor,
+        on_detail=lambda: None,
+    )
+    assert out.title_lbl.text() == "Analisis layar"
+    assert out._visor_badge.isVisibleTo(out) is True
+    assert out._footer_widget.isVisibleTo(out) is True
+    out.dismiss()
+    out.close()
+
+    # 3. Quick Prompt inline Kirim pill submits input
+    prompt_submitted: list[str] = []
+    prompt = CompanionPromptBubble(mode=OperatingMode.READ_ONLY, on_submit=prompt_submitted.append)
+    prompt.open_for_anchor(mode=OperatingMode.READ_ONLY, anchor_rect=anchor)
+    prompt.entry.setText("Jelaskan error ini")
+    prompt.send_btn.click()
+    qt_app.processEvents()
+    assert prompt_submitted == ["Jelaskan error ini"]
+    prompt.close()
+
+    # 4. Quick Chat Opsi 1 (Unified Speech Bubble with tail, mini visor, Layar chip, compact collapse)
+    chat = QuickChatWindow(
+        mode=OperatingMode.READ_ONLY,
+        model_name="gemini-4-hydrogen-high",
+        include_screen_default=False,
+        initial_messages=[],
+        on_send=lambda *_args: None,
+        on_reset=lambda: None,
+    )
+    chat.set_companion_theme(True)
+    chat.anchor_to_rect(anchor)
+    assert chat._card._tail_enabled is True
+    assert chat._visor_badge.isVisibleTo(chat) is True
+    assert chat._mode_dot.isVisibleTo(chat) is False
+    assert chat._layar_chip.isVisibleTo(chat) is True
+    assert chat.screen_toggle.isChecked() is False
+    chat._layar_chip.click()
+    assert chat.screen_toggle.isChecked() is True
+    assert "Layar" in chat._layar_chip.text()
+
+    expanded_w = chat.width()
+    chat.set_collapsed(True)
+    assert chat.width() < expanded_w
+    assert chat.model_lbl.isVisibleTo(chat) is False
+    chat.set_collapsed(False)
+    assert chat.width() == expanded_w
+    chat.close()
 
 
 def test_physics_throw_shake_tap_and_shortcut_override(qt_app: QApplication) -> None:

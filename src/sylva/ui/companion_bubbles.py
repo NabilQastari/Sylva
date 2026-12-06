@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 import pyperclip
-from PySide6.QtCore import QPoint, QPointF, QRect, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeyEvent, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QFrame,
@@ -27,26 +27,26 @@ from sylva.ui.theme import (
 )
 
 # Companion Bubble Palette (Lavender & Midnight Navy)
-BUBBLE_BG_TOP = "#F7F5FC"
-BUBBLE_BG_BOTTOM = "#ECE7F5"
-BUBBLE_WELL_BG = "#E2DCF0"
-BUBBLE_RAISED = "#DFD6EE"
-BUBBLE_RAISED_HOVER = "#D2C5E8"
+BUBBLE_BG_TOP = "#F8F6FC"
+BUBBLE_BG_BOTTOM = "#EFEBF7"
+BUBBLE_WELL_BG = "#E4DFF0"
+BUBBLE_RAISED = "#E4DFF0"
+BUBBLE_RAISED_HOVER = "#D7CEE8"
 BUBBLE_RAISED_PRESSED = "#C6B6E0"
-BUBBLE_KEYCAP = "#DFD7EE"
+BUBBLE_KEYCAP = "#E4DFF0"
 BUBBLE_TEXT_PRIMARY = "#20243D"
-BUBBLE_TEXT_SECONDARY = "#4E4570"
-BUBBLE_TEXT_MUTED = "#7663A6"
+BUBBLE_TEXT_SECONDARY = "#534A75"
+BUBBLE_TEXT_MUTED = "#7E6FA8"
 BUBBLE_CTA_BG = "#20243D"
 BUBBLE_CTA_HOVER = "#2C3152"
 BUBBLE_CTA_PRESSED = "#181B2E"
-BUBBLE_CTA_TEXT = "#EAE7F2"
+BUBBLE_CTA_TEXT = "#F5F3FA"
 
 TAIL_HEIGHT = 10
 
 
 def compute_output_duration_ms(text: str) -> int:
-    """Compute auto-hide duration: 4000-8000ms based on text length."""
+    """Compute auto-hide duration (4000-8000ms) scaled by summary length."""
     clean_len = len((text or "").strip())
     return max(4000, min(8000, 4000 + clean_len * 22))
 
@@ -133,27 +133,77 @@ def _screen_geometry_for_rect(rect: QRect) -> QRect:
     return QRect(0, 0, 1920, 1080)
 
 
-def style_lavender_button(btn: QPushButton, primary: bool = False, height: int = 28) -> QPushButton:
-    """Borderless Lavender/Midnight Navy button style for Companion bubbles."""
+def style_lavender_button(
+    btn: QPushButton,
+    primary: bool = False,
+    height: int = 28,
+    radius: int | None = None,
+    white_bg: bool = False,
+) -> QPushButton:
+    """Borderless Lavender/Midnight Navy pill button style for Companion bubbles."""
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     btn.setFixedHeight(height)
+    r = height // 2 if radius is None else radius
     if primary:
         btn.setStyleSheet(
             f"QPushButton {{ background-color: {BUBBLE_CTA_BG}; color: {BUBBLE_CTA_TEXT}; "
-            "border: none; border-radius: 8px; padding: 0 14px; "
+            f"border: none; border-radius: {r}px; padding: 0 14px; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 600; }}"
             f"QPushButton:hover {{ background-color: {BUBBLE_CTA_HOVER}; }}"
             f"QPushButton:pressed {{ background-color: {BUBBLE_CTA_PRESSED}; }}"
         )
+    elif white_bg:
+        btn.setStyleSheet(
+            f"QPushButton {{ background-color: #FFFFFF; color: {BUBBLE_TEXT_PRIMARY}; "
+            f"border: none; border-radius: {r}px; padding: 0 12px; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 500; }}"
+            f"QPushButton:hover {{ background-color: {BUBBLE_RAISED}; }}"
+            f"QPushButton:pressed {{ background-color: {BUBBLE_RAISED_HOVER}; }}"
+        )
     else:
         btn.setStyleSheet(
             f"QPushButton {{ background-color: {BUBBLE_RAISED}; color: {BUBBLE_TEXT_PRIMARY}; "
-            "border: none; border-radius: 8px; padding: 0 12px; "
+            f"border: none; border-radius: {r}px; padding: 0 12px; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 500; }}"
             f"QPushButton:hover {{ background-color: {BUBBLE_RAISED_HOVER}; }}"
             f"QPushButton:pressed {{ background-color: {BUBBLE_RAISED_PRESSED}; }}"
         )
     return btn
+
+
+class MiniVisorBadge(QWidget):
+    """Compact Midnight Navy visor emblem echoing Capsule Bot's eyes."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(20, 13)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(BUBBLE_CTA_BG))
+        painter.drawRoundedRect(0, 0, 20, 13, 6.5, 6.5)
+        painter.setBrush(QColor("#EAE7F2"))
+        painter.drawRoundedRect(5, 4, 3, 5, 1.5, 1.5)
+        painter.drawRoundedRect(12, 4, 3, 5, 1.5, 1.5)
+
+
+class _PillContainer(QFrame):
+    """Anti-aliased borderless pill container with guaranteed rounded ends."""
+
+    def __init__(self, bg_hex: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._bg = QColor(bg_hex)
+        self.setStyleSheet("border: none; background: transparent;")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._bg)
+        r = min(self.width(), self.height()) / 2.0
+        painter.drawRoundedRect(QRectF(self.rect()), r, r)
 
 
 def make_lavender_keycap(text: str) -> QLabel:
@@ -198,8 +248,15 @@ class SpeechBubbleCard(QFrame):
         self._radius = radius
         self._tail_side = "bottom"
         self._tail_offset = 48.0
+        self._top_color = QColor(BUBBLE_BG_TOP)
+        self._bottom_color = QColor(BUBBLE_BG_BOTTOM)
         self.setObjectName("SpeechBubbleCard")
         self.setStyleSheet("QFrame#SpeechBubbleCard { border: none; background: transparent; }")
+
+    def set_colors(self, top_hex: str, bottom_hex: str) -> None:
+        self._top_color = QColor(top_hex)
+        self._bottom_color = QColor(bottom_hex)
+        self.update()
 
     def set_tail(self, side: str, offset: float) -> None:
         self._tail_side = side
@@ -260,8 +317,8 @@ class SpeechBubbleCard(QFrame):
 
         unified = body_path.united(tail_path)
         grad = QLinearGradient(QPointF(0, by), QPointF(0, by + bh))
-        grad.setColorAt(0.0, QColor(BUBBLE_BG_TOP))
-        grad.setColorAt(1.0, QColor(BUBBLE_BG_BOTTOM))
+        grad.setColorAt(0.0, self._top_color)
+        grad.setColorAt(1.0, self._bottom_color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.fillPath(unified, grad)
 
@@ -440,78 +497,101 @@ class CompanionThinkingBubble(_AnchoredBubbleBase):
 
 
 class CompanionOutputBubble(_AnchoredBubbleBase):
-    """Anchored Lavender speech bubble with summary, Copy, View Detail, and hover pause."""
+    """Companion-native speech bubble for screen analysis output."""
 
     def __init__(self) -> None:
-        super().__init__(radius=16)
+        super().__init__(radius=18)
         self._full_text = ""
         self._on_detail: Callable[[], None] | None = None
         self._on_run: Callable[[], None] | None = None
         self._on_cancel: Callable[[], None] | None = None
 
         content = QWidget(self.card)
-        root = QVBoxLayout(content)
-        root.setContentsMargins(16, 12, 16, 12)
-        root.setSpacing(10)
+        self._root = QVBoxLayout(content)
+        self._root.setContentsMargins(16, 12, 16, 14)
+        self._root.setSpacing(10)
 
-        header = QHBoxLayout()
+        # Header strip (MiniVisorBadge + context label + close button)
+        self._header_widget = QWidget(content)
+        header = QHBoxLayout(self._header_widget)
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        self.dot_host = QHBoxLayout()
-        self.dot_host.setContentsMargins(0, 0, 0, 0)
-        self._mode_dot = ModeDot(OperatingMode.READ_ONLY, content)
-        self.dot_host.addWidget(self._mode_dot)
-        header.addLayout(self.dot_host)
 
-        self.title_lbl = QLabel("SYLVA", content)
+        self._visor_badge = MiniVisorBadge(self._header_widget)
+        header.addWidget(self._visor_badge)
+
+        self.title_lbl = QLabel("Analisis layar", self._header_widget)
         self.title_lbl.setStyleSheet(
             f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
-            "font-size: 12px; font-weight: 600;"
+            "font-size: 11px; font-weight: 600;"
         )
         header.addWidget(self.title_lbl, stretch=1)
 
-        self.close_btn = style_lavender_button(QPushButton("Tutup", content), primary=False, height=24)
+        self.close_btn = style_lavender_button(
+            QPushButton("x", self._header_widget),
+            primary=False,
+            height=20,
+            radius=7,
+        )
+        self.close_btn.setFixedSize(22, 20)
         self.close_btn.setStyleSheet(
             self.close_btn.styleSheet()
             .replace(BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY)
-            .replace("padding: 0 12px;", "padding: 0 8px;")
+            .replace("padding: 0 12px;", "padding: 0px;")
         )
         self.close_btn.clicked.connect(self.dismiss)
         header.addWidget(self.close_btn)
-        root.addLayout(header)
+        self._root.addWidget(self._header_widget)
 
         self.summary_lbl = QLabel("", content)
         self.summary_lbl.setWordWrap(True)
-        self.summary_lbl.setMaximumWidth(320)
+        self.summary_lbl.setMaximumWidth(308)
         self.summary_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.summary_lbl.setStyleSheet(
             f"color: {BUBBLE_TEXT_PRIMARY}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px;"
         )
-        root.addWidget(self.summary_lbl)
+        self._root.addWidget(self.summary_lbl)
 
-        footer = QHBoxLayout()
+        self._footer_widget = QWidget(content)
+        footer = QHBoxLayout(self._footer_widget)
+        footer.setContentsMargins(0, 2, 0, 0)
         footer.setSpacing(8)
 
-        self.copy_btn = style_lavender_button(QPushButton("Salin", content), primary=False, height=28)
+        self.copy_btn = style_lavender_button(QPushButton("Salin", self._footer_widget), primary=False, height=26)
         self.copy_btn.clicked.connect(self._copy_clicked)
         footer.addWidget(self.copy_btn)
 
-        self.detail_btn = style_lavender_button(QPushButton("Lihat Detail", content), primary=False, height=28)
+        self.detail_btn = style_lavender_button(
+            QPushButton("Lihat detail", self._footer_widget),
+            primary=False,
+            height=26,
+            white_bg=True,
+        )
         self.detail_btn.clicked.connect(self._detail_clicked)
         footer.addWidget(self.detail_btn)
 
-        self.run_btn = style_lavender_button(QPushButton("Jalankan", content), primary=True, height=28)
+        self.run_btn = style_lavender_button(QPushButton("Jalankan", self._footer_widget), primary=True, height=26)
         self.run_btn.clicked.connect(self._run_clicked)
         footer.addWidget(self.run_btn)
 
-        self.cancel_btn = style_lavender_button(QPushButton("Batal", content), primary=False, height=28)
+        self.cancel_btn = style_lavender_button(QPushButton("Batal", self._footer_widget), primary=False, height=26)
         self.cancel_btn.clicked.connect(self._cancel_clicked)
         footer.addWidget(self.cancel_btn)
 
         footer.addStretch(1)
-        root.addLayout(footer)
+        self._root.addWidget(self._footer_widget)
         self._body_layout.addWidget(content)
+
+    @staticmethod
+    def _format_context_title(title: str) -> str:
+        clean = (title or "").strip()
+        if clean in ("SYLVA: Jawaban Siap", "SYLVA"):
+            return "Analisis layar"
+        if clean.startswith("SYLVA: "):
+            return clean[len("SYLVA: "):]
+        return clean or "Analisis layar"
 
     def show_output(
         self,
@@ -532,22 +612,28 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         self._on_run = on_run
         self._on_cancel = on_cancel
 
-        self._mode_dot.deleteLater()
-        self._mode_dot = ModeDot(mode, self.card)
-        self.dot_host.addWidget(self._mode_dot)
-
-        self.title_lbl.setText(title)
+        clean_title = (title or "").strip()
+        self.title_lbl.setText(self._format_context_title(clean_title))
         self.summary_lbl.setText(summary)
         self.copy_btn.setText("Salin")
 
-        self.copy_btn.setVisible(show_actions_row and bool(self._full_text.strip()))
-        self.detail_btn.setVisible(show_actions_row and on_detail is not None)
-        if on_run is not None and action_count > 0:
+        self.card.set_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
+        self._header_widget.setVisible(True)
+        self._visor_badge.setVisible(True)
+        self.summary_lbl.setVisible(True)
+        self._root.setContentsMargins(16, 12, 16, 14)
+
+        has_copy = show_actions_row and bool(self._full_text.strip())
+        has_detail = show_actions_row and on_detail is not None
+        has_run = on_run is not None and action_count > 0
+        has_cancel = on_cancel is not None
+        self.copy_btn.setVisible(has_copy)
+        self.detail_btn.setVisible(has_detail)
+        if has_run:
             self.run_btn.setText(f"Jalankan ({action_count} aksi)")
-            self.run_btn.setVisible(True)
-        else:
-            self.run_btn.setVisible(False)
-        self.cancel_btn.setVisible(on_cancel is not None)
+        self.run_btn.setVisible(has_run)
+        self.cancel_btn.setVisible(has_cancel)
+        self._footer_widget.setVisible(has_copy or has_detail or has_run or has_cancel)
 
         self.anchor_to(anchor_rect)
         self.show()
@@ -582,12 +668,12 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
 
 
 class CompanionPromptBubble(_AnchoredBubbleBase):
-    """Anchored Quick Prompt input speech bubble for Desktop Companion."""
+    """Anchored single-piece Quick Prompt speech bubble with inline Kirim pill."""
 
     submitted = Signal(str)
 
     def __init__(self, mode: OperatingMode, on_submit: Callable[[str], None]) -> None:
-        super().__init__(radius=16)
+        super().__init__(radius=18)
         self._on_submit = on_submit
 
         content = QWidget(self.card)
@@ -597,59 +683,77 @@ class CompanionPromptBubble(_AnchoredBubbleBase):
 
         header = QHBoxLayout()
         header.setSpacing(8)
-        self._dot_host = QHBoxLayout()
-        self._dot_host.setContentsMargins(0, 0, 0, 0)
-        self._mode_dot = ModeDot(mode, content)
-        self._dot_host.addWidget(self._mode_dot)
-        header.addLayout(self._dot_host)
+        header.addWidget(MiniVisorBadge(content))
 
-        self._mode_lbl = QLabel(mode.display_label, content)
+        self._mode_pill = _PillContainer(BUBBLE_RAISED, content)
+        self._mode_pill.setFixedHeight(22)
+        pill_layout = QHBoxLayout(self._mode_pill)
+        pill_layout.setContentsMargins(9, 0, 10, 0)
+        pill_layout.setSpacing(6)
+        self._mode_dot = ModeDot(mode, self._mode_pill)
+        pill_layout.addWidget(self._mode_dot)
+        self._mode_lbl = QLabel(self._short_mode_label(mode), self._mode_pill)
         self._mode_lbl.setStyleSheet(
             f"color: {BUBBLE_TEXT_SECONDARY}; border: none; background: transparent; "
-            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px;"
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500;"
         )
-        header.addWidget(self._mode_lbl)
+        pill_layout.addWidget(self._mode_lbl)
+        header.addWidget(self._mode_pill)
         header.addStretch(1)
 
-        header.addWidget(make_lavender_keycap("Enter"))
-        kirim_lbl = QLabel("Kirim", content)
-        kirim_lbl.setStyleSheet(
-            f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; "
-            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
-        )
-        header.addWidget(kirim_lbl)
-        header.addSpacing(4)
-        header.addWidget(make_lavender_keycap("Esc"))
-        batal_lbl = QLabel("Batal", content)
-        batal_lbl.setStyleSheet(
-            f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; "
-            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
-        )
-        header.addWidget(batal_lbl)
+        esc_pill = make_lavender_keycap("Esc")
+        header.addWidget(esc_pill)
         root.addLayout(header)
 
-        well = LavenderWell(radius=10, parent=content)
-        well.setFixedWidth(340)
-        well_layout = QHBoxLayout(well)
-        well_layout.setContentsMargins(12, 8, 12, 8)
+        # Single-piece white pill input with inline Midnight Navy Kirim button
+        input_capsule = QFrame(content)
+        input_capsule.setFixedWidth(320)
+        input_capsule.setFixedHeight(44)
+        input_capsule.setStyleSheet(
+            "QFrame { background-color: #FFFFFF; border: none; border-radius: 14px; }"
+        )
+        cap_layout = QHBoxLayout(input_capsule)
+        cap_layout.setContentsMargins(14, 6, 8, 6)
+        cap_layout.setSpacing(8)
 
-        self.entry = QLineEdit(well)
-        self.entry.setPlaceholderText("Tulis instruksi untuk layar saat ini")
+        self.entry = QLineEdit(input_capsule)
+        self.entry.setPlaceholderText("Tanya tentang layar ini...")
         self.entry.setStyleSheet(
             f"QLineEdit {{ background: transparent; color: {BUBBLE_TEXT_PRIMARY}; border: none; "
             "selection-background-color: #B9A7D0; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px; }}"
         )
         self.entry.returnPressed.connect(self._submit)
-        well_layout.addWidget(self.entry)
-        root.addWidget(well)
+        cap_layout.addWidget(self.entry, stretch=1)
+
+        self.send_btn = style_lavender_button(
+            QPushButton("Kirim", input_capsule),
+            primary=True,
+            height=28,
+            radius=10,
+        )
+        self.send_btn.clicked.connect(self._submit)
+        cap_layout.addWidget(self.send_btn)
+
+        root.addWidget(input_capsule)
         self._body_layout.addWidget(content)
 
+    @staticmethod
+    def _short_mode_label(mode: OperatingMode) -> str:
+        if mode == OperatingMode.READ_ONLY:
+            return "Read-Only"
+        if mode == OperatingMode.HYBRID:
+            return "Hybrid"
+        return "Full Action"
+
     def open_for_anchor(self, mode: OperatingMode, anchor_rect: QRect) -> None:
+        self._mode_pill.layout().removeWidget(self._mode_dot)
+        self._mode_dot.hide()
+        self._mode_dot.setParent(None)
         self._mode_dot.deleteLater()
-        self._mode_dot = ModeDot(mode, self.card)
-        self._dot_host.addWidget(self._mode_dot)
-        self._mode_lbl.setText(mode.display_label)
+        self._mode_dot = ModeDot(mode, self._mode_pill)
+        self._mode_pill.layout().insertWidget(0, self._mode_dot)
+        self._mode_lbl.setText(self._short_mode_label(mode))
         self.entry.clear()
         self.anchor_to(anchor_rect)
         self.show()
