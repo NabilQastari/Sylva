@@ -52,6 +52,7 @@ class AnalysisRequest:
     memory_context: list[dict[str, Any]] | None = None
     max_actions: int = 8
     concise_direct_answer: bool = False
+    study_helper_enabled: bool = False
 
 
 class BrainAdapter(Protocol):
@@ -90,6 +91,7 @@ def build_system_instructions(
     mode: OperatingMode,
     max_actions: int,
     concise_direct_answer: bool = False,
+    study_helper_enabled: bool = False,
 ) -> str:
     """Build system instructions tailored to the active operating mode."""
     mode_guidance = (
@@ -109,6 +111,18 @@ def build_system_instructions(
         )
     )
 
+    study_rule = (
+        "5. PASSIVE STUDY / QUIZ HELPER IS ON: First check if the active screen contains a quiz, exam, "
+        "multiple-choice question, calculation, fill-in-the-blank, or study problem.\n"
+        "- If YES: set \"detected_intent\" to \"study_quiz\". In \"summary\", put the direct core answer "
+        "(e.g. option letter/number + short answer) followed by 1 brief reason sentence (<= 180 chars total). "
+        "In \"full_answer\", ALWAYS provide the core answer plus clear step-by-step explanation/pembahasan "
+        "in clean plain text (even when To-The-Point mode is on).\n"
+        "- If NO (normal non-study screen): do NOT set \"study_quiz\" and answer using normal rules.\n"
+        if study_helper_enabled
+        else ""
+    )
+
     return (
         "You are SYLVA, a Female Professional Quick-Response Assistant (Quick Help Analyst) "
         "running on Windows in the background.\n"
@@ -120,7 +134,7 @@ def build_system_instructions(
         "{\n"
         '  "summary": "Ringkasan padat <= 180 karakter untuk notifikasi Toast",\n'
         '  "full_answer": "Jawaban bersih dalam plain text tanpa simbol markdown",\n'
-        '  "detected_intent": "qa_help | error_fix | form_fill | summary | automation",\n'
+        '  "detected_intent": "qa_help | error_fix | form_fill | summary | study_quiz | automation",\n'
         '  "proposed_actions": [\n'
         '    {"kind": "click|double_click|type_text|press_keys|scroll|copy_text", '
         '"element_id": "E1 atau null", "x": 0, "y": 0, "text": "...", '
@@ -136,11 +150,19 @@ def build_system_instructions(
         "in 'summary' or 'full_answer'. Use plain text, numbered lists (1., 2.), or dash bullets (- ) only.\n"
         f"3. {mode_guidance}\n"
         f"{concise_rule}"
+        f"{study_rule}"
     )
 
 
-def build_quick_chat_system_prompt() -> str:
+def build_quick_chat_system_prompt(study_helper_enabled: bool = False) -> str:
     """Build conversational instructions for floating multi-turn Quick Chat discussions."""
+    study_rule = (
+        "\n5. PASSIVE STUDY / QUIZ HELPER IS ON: Whenever the user attaches a screenshot/image or asks "
+        "about a quiz, exam question, math/logic problem, or study topic, state the core answer immediately "
+        "at the top followed by concise step-by-step explanation in plain text; otherwise converse normally."
+        if study_helper_enabled
+        else ""
+    )
     return (
         "You are SYLVA in Quick Chat mode for balanced, professional, and approachable multi-turn discussion.\n"
         f"{SYLVA_IDENTITY_CONTEXT}\n"
@@ -151,6 +173,7 @@ def build_quick_chat_system_prompt() -> str:
         "3. Never use Markdown formatting symbols like *, **, __, ###, or backticks. "
         "Use clean paragraphs, numbered lists (1., 2.), or dash bullets (- ) only.\n"
         "4. Match response length to the question: concise for quick questions, thorough when brainstorming."
+        f"{study_rule}"
     )
 
 

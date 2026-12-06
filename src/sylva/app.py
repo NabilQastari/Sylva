@@ -97,8 +97,17 @@ class _VisualModeNotifier:
             and self._app._companion is not None
         )
 
+    def _is_allowed_quiet_tray_info(self, title: str, message: str) -> bool:
+        if "Aktif" in title or "Pengaturan Disimpan" in title:
+            return True
+        if "masih berjalan" in message:
+            return True
+        return False
+
     def notify_info(self, title: str, message: str, short_duration: bool = True) -> None:
         if not self._use_companion():
+            if not self._is_allowed_quiet_tray_info(title, message):
+                return
             self._fallback.notify_info(title=title, message=message, short_duration=short_duration)
             return
 
@@ -455,6 +464,7 @@ class SylvaApp:
                     history=history_before,
                     png_bytes=png_bytes,
                     on_chunk=on_chunk,
+                    study_helper_enabled=self.config.study_helper.enabled,
                 )
             else:
                 req = AnalysisRequest(
@@ -467,6 +477,7 @@ class SylvaApp:
                     user_prompt=user_text,
                     memory_context=history_before[-8:],
                     concise_direct_answer=False,
+                    study_helper_enabled=self.config.study_helper.enabled,
                 )
                 res = await self.brain.analyze(req)
                 reply = clean_plain_text(res.full_answer or res.summary)
@@ -495,6 +506,7 @@ class SylvaApp:
     def apply_settings(self, updated_cfg: AppConfig, autostart_enabled: bool) -> None:
         """Persist updated settings and apply them live to the running daemon."""
         hotkeys_changed = updated_cfg.hotkeys != self.config.hotkeys
+        study_helper_changed = updated_cfg.study_helper.enabled != self.config.study_helper.enabled
         self.config = updated_cfg
         save_config(updated_cfg)
 
@@ -513,7 +525,7 @@ class SylvaApp:
             self.brain.reuse_session = updated_cfg.agy_reuse_session
             if not updated_cfg.agy_reuse_session:
                 self.brain.reset_session()
-            if model_changed:
+            if model_changed or study_helper_changed:
                 self.brain.reset_chat_session()
 
         try:
@@ -604,12 +616,6 @@ class SylvaApp:
 
             if self.config.visual_mode == VisualMode.DESKTOP_COMPANION and self._companion is not None:
                 self._enqueue_ui(lambda: self._companion and self._companion.set_thinking(True, "..."))
-            elif self.config.notifications.show_analyzing_toast:
-                self.notifier.notify_info(
-                    title=f"{self.config.app_display_name}: Menganalisis",
-                    message="Membaca layar aktif...",
-                    short_duration=True,
-                )
 
             memory_ctx = self.memory.get_context(current_process=uia.process_name)
             req = AnalysisRequest(
@@ -623,6 +629,7 @@ class SylvaApp:
                 memory_context=memory_ctx,
                 max_actions=self.config.safety.max_actions_per_trigger,
                 concise_direct_answer=self.config.concise_direct_answer,
+                study_helper_enabled=self.config.study_helper.enabled,
             )
 
             result = await self.brain.analyze(req)
@@ -665,8 +672,14 @@ class SylvaApp:
                     on_action=self._handle_toast_action,
                 )
             else:
+                is_study_quiz = self.config.study_helper.enabled and result.detected_intent == "study_quiz"
+                answer_title = (
+                    f"{self.config.app_display_name}: Study Helper"
+                    if is_study_quiz
+                    else f"{self.config.app_display_name}: Jawaban Siap"
+                )
                 self.notifier.notify_answer(
-                    title=f"{self.config.app_display_name}: Jawaban Siap",
+                    title=answer_title,
                     summary=result.summary[: self.config.notifications.toast_summary_max_chars],
                     request_id=req_id,
                     on_action=self._handle_toast_action,

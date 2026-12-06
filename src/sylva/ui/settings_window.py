@@ -322,14 +322,8 @@ class SettingsWindow(QWidget):
 
         # --- Group 1: Notifikasi & Jawaban ---
         g1 = self._section("Notifikasi & Jawaban")
-        self.toggle_analyzing_toast = BorderlessToggle(config.notifications.show_analyzing_toast)
         self.toggle_concise_answer = BorderlessToggle(config.concise_direct_answer)
         self.toggle_auto_copy = BorderlessToggle(config.notifications.auto_copy_full_answer)
-        g1.addLayout(self._row(
-            "Notifikasi menganalisis layar",
-            "Tampilkan toast singkat segera setelah shortcut analisis ditekan",
-            self.toggle_analyzing_toast,
-        ))
         g1.addLayout(self._row(
             "Jawaban to the point",
             "Langsung ke jawaban inti untuk semua jenis pertanyaan, error, atau soal pilgan",
@@ -389,7 +383,30 @@ class SettingsWindow(QWidget):
         ))
         body_layout.addLayout(g3)
 
-        # --- Group 4: Sistem & Shortcut ---
+        # --- Group 4: Skills Mode ---
+        g_skills = self._section("Skills Mode")
+
+        # Sub-section accordion: Study / Quiz Helper (passive skill)
+        self.study_accordion = BorderlessAccordion(
+            title="Study / Quiz Helper",
+            status_text="Aktif" if config.study_helper.enabled else "Nonaktif",
+            expanded=False,
+            parent=body,
+        )
+        study_sub = self.study_accordion.content_layout
+        self.toggle_study_helper = BorderlessToggle(config.study_helper.enabled)
+        self.toggle_study_helper.toggled.connect(
+            lambda checked: self.study_accordion.setStatusText("Aktif" if checked else "Nonaktif")
+        )
+        study_sub.addLayout(self._row(
+            "Aktifkan Study / Quiz Helper",
+            "Pasif mendeteksi soal/kuis saat analisis layar & Quick Chat (jawaban inti + pembahasan)",
+            self.toggle_study_helper,
+        ))
+        g_skills.addWidget(self.study_accordion)
+        body_layout.addLayout(g_skills)
+
+        # --- Group 5: Sistem & Shortcut ---
         g4 = self._section("Sistem & Shortcut")
         self.toggle_autostart = BorderlessToggle(autostart_enabled)
         g4.addLayout(self._row(
@@ -709,9 +726,9 @@ class SettingsWindow(QWidget):
         updated.visual_mode = VisualMode(str(self.combo_visual_mode.currentData()))
         updated.companion.idle_play_enabled = self.toggle_companion_idle_play.isChecked()
         updated.companion.sleep_enabled = self.toggle_companion_sleep.isChecked()
-        updated.notifications.show_analyzing_toast = self.toggle_analyzing_toast.isChecked()
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
         updated.concise_direct_answer = self.toggle_concise_answer.isChecked()
+        updated.study_helper.enabled = self.toggle_study_helper.isChecked()
         updated.model = str(self.combo_model.currentData() or self.combo_model.currentText())
         updated.default_mode = OperatingMode(str(self.combo_mode.currentData()))
         updated.capture.max_image_width = int(self.combo_width.currentData())

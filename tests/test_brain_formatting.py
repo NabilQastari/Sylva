@@ -80,3 +80,18 @@ def test_prompts_include_complete_sylva_and_asmir_identity_without_family_member
         assert "AMIE" not in prompt
         assert "FAUZIH" not in prompt
         assert "F.A.U.Z.I.H" not in prompt
+
+
+def test_passive_study_helper_prompts_for_screen_and_quick_chat() -> None:
+    off_prompt = build_system_instructions(OperatingMode.READ_ONLY, 8, study_helper_enabled=False)
+    on_prompt = build_system_instructions(
+        OperatingMode.READ_ONLY, 8, concise_direct_answer=True, study_helper_enabled=True
+    )
+    assert "PASSIVE STUDY / QUIZ HELPER IS ON" not in off_prompt
+    assert "PASSIVE STUDY / QUIZ HELPER IS ON" in on_prompt
+    assert "study_quiz" in on_prompt
+
+    chat_off = build_quick_chat_system_prompt(study_helper_enabled=False)
+    chat_on = build_quick_chat_system_prompt(study_helper_enabled=True)
+    assert "PASSIVE STUDY / QUIZ HELPER IS ON" not in chat_off
+    assert "PASSIVE STUDY / QUIZ HELPER IS ON" in chat_on

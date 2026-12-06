@@ -199,6 +199,10 @@ def test_redesigned_output_prompt_and_opsi1_chat_bubbles(qt_app: QApplication) -
     out._sync_hover_bar_visibility()
     assert out._hover_bar.isVisibleTo(out) is False
     out.dismiss()
+
+    out.show_output(title="SYLVA: Study Helper", summary="B. O(log n) — Pembahasan singkat.", anchor_rect=anchor)
+    assert out.title_lbl.text() == "Study Helper"
+    out.dismiss()
     out.close()
 
     # 3. Quick Prompt inline Kirim pill submits input

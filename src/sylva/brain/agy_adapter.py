@@ -316,6 +316,7 @@ class AgyCliBrain:
             request.mode,
             request.max_actions,
             concise_direct_answer=request.concise_direct_answer,
+            study_helper_enabled=request.study_helper_enabled,
         )
         user_context = build_user_prompt_text(request)
         return (
@@ -337,6 +338,7 @@ class AgyCliBrain:
             request.mode,
             request.max_actions,
             concise_direct_answer=request.concise_direct_answer,
+            study_helper_enabled=request.study_helper_enabled,
         )
         user_context = build_user_prompt_text(request)
         return (
@@ -529,6 +531,7 @@ class AgyCliBrain:
         is_fresh_session: bool,
         history: list[dict[str, str]] | None = None,
         has_image: bool = False,
+        study_helper_enabled: bool = False,
     ) -> str:
         """Compose a conversational prompt, seeding system instructions & prior turns on fresh sessions."""
         msg = message.strip()
@@ -540,7 +543,7 @@ class AgyCliBrain:
         if not is_fresh_session:
             return f"{msg}{screen_note}"
 
-        parts = [build_quick_chat_system_prompt()]
+        parts = [build_quick_chat_system_prompt(study_helper_enabled=study_helper_enabled)]
         if history:
             transcript_lines = []
             for item in history[-12:]:
@@ -559,6 +562,7 @@ class AgyCliBrain:
         history: list[dict[str, str]] | None = None,
         png_bytes: bytes = b"",
         on_chunk: Callable[[str], None] | None = None,
+        study_helper_enabled: bool = False,
     ) -> str:
         """Send a Quick Chat message on a dedicated ACP session and stream incremental text deltas."""
         clean_msg = message.strip()
@@ -576,6 +580,7 @@ class AgyCliBrain:
                     is_fresh_session=is_fresh,
                     history=history,
                     has_image=bool(png_bytes),
+                    study_helper_enabled=study_helper_enabled,
                 )
                 prompt_blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
                 if png_bytes:

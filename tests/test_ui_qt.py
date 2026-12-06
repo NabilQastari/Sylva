@@ -103,11 +103,16 @@ def test_settings_window_toggle_validation_and_save(qt_app: QApplication, tmp_pa
     assert win.combo_mode.count() == 1
     assert win.combo_mode.currentData() == OperatingMode.READ_ONLY.value
 
-    # Toggle off analyzing toast & concise mode, test invalid shortcut
-    assert win.toggle_analyzing_toast.isChecked() is True
+    # Toggle off concise mode & auto-copy, test Study Helper accordion + invalid shortcut
     assert win.toggle_concise_answer.isChecked() is True
-    win.toggle_analyzing_toast.setChecked(False)
+    assert win.toggle_auto_copy.isChecked() is True
+    assert win.study_accordion.isExpanded() is False
+    assert win.toggle_study_helper.isChecked() is False
     win.toggle_concise_answer.setChecked(False)
+    win.toggle_auto_copy.setChecked(False)
+    win.toggle_study_helper.setChecked(True)
+    qt_app.processEvents()
+    assert win.study_accordion.status_lbl.text() == "Aktif"
     win.hk_open_settings.setText("Ctrl+Alt+InvalidKey")
     win.save_btn.click()
     assert win.error_lbl.isVisible() is True
@@ -121,8 +126,9 @@ def test_settings_window_toggle_validation_and_save(qt_app: QApplication, tmp_pa
 
     assert len(saved) == 1
     new_cfg, auto = saved[0]
-    assert new_cfg.notifications.show_analyzing_toast is False
+    assert new_cfg.notifications.auto_copy_full_answer is False
     assert new_cfg.concise_direct_answer is False
+    assert new_cfg.study_helper.enabled is True
     assert new_cfg.hotkeys.open_settings == "Ctrl+Alt+K"
     assert auto is True
 

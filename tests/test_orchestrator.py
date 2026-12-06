@@ -86,9 +86,42 @@ async def test_orchestrator_read_only_and_mode_cycle(tmp_path: Path, monkeypatch
     res = await app.process_trigger(user_prompt="jelaskan ini", capture_fn=_fake_capture, uia_fn=_fake_uia)
     assert res is not None
     assert copied == ["Jawaban lengkap untuk clipboard"]
-    assert notifier.calls[-1][0] == "answer"
+    assert notifier.calls[-1] == ("answer", "SYLVA: Jawaban Siap", "Jawaban singkat di toast")
 
+    # Quiet Tray notification policy: ONLY Aktif, Pengaturan Disimpan, Jawaban Output, and Masih Berjalan
+    notifier.calls.clear()
+    app.notifier.notify_info(title="SYLVA Aktif", message="Ready")
+    app.notifier.notify_info(title="SYLVA: Pengaturan Disimpan", message="Saved")
+    app.notifier.notify_info(title="SYLVA", message="Analisis sebelumnya masih berjalan...")
+    app.notifier.notify_info(title="SYLVA: Menganalisis", message="Membaca layar aktif...")
+    app.notifier.notify_info(title="SYLVA: Emergency Stop", message="Stopped")
     app.cycle_mode()
     assert app.get_mode() == OperatingMode.READ_ONLY
-    assert notifier.calls[-1][0] == "info"
-    assert "Read-Only" in notifier.calls[-1][2]
+    assert [c[1] for c in notifier.calls] == ["SYLVA Aktif", "SYLVA: Pengaturan Disimpan", "SYLVA"]
+
+
+@pytest.mark.asyncio
+async def test_study_helper_passive_detection_routes_study_helper_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sylva.app.pyperclip.copy", lambda _txt: None)
+    cfg = load_config(root_dir=tmp_path)
+    cfg.study_helper.enabled = True
+
+    brain = FakeBrain(
+        AnalysisResult(
+            summary="B. O(log n) - Ruang pencarian dibagi dua setiap iterasi.",
+            full_answer="B. O(log n)\n1. Setiap langkah membuang setengah kandidat.",
+            detected_intent="study_quiz",
+        )
+    )
+    notifier = FakeNotifier()
+    app = SylvaApp(config=cfg, brain=brain, notifier=notifier)
+
+    res = await app.process_trigger(capture_fn=_fake_capture, uia_fn=_fake_uia)
+    assert res is not None
+    assert brain.last_request is not None
+    assert brain.last_request.study_helper_enabled is True
+    assert notifier.calls == [
+        ("answer", "SYLVA: Study Helper", "B. O(log n) - Ruang pencarian dibagi dua setiap iterasi.")
+    ]

@@ -36,6 +36,7 @@ class GeminiFallbackBrain:
             request.mode,
             request.max_actions,
             concise_direct_answer=request.concise_direct_answer,
+            study_helper_enabled=request.study_helper_enabled,
         )
         user_text = build_user_prompt_text(request)
 

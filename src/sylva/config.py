@@ -112,13 +112,19 @@ class CompanionConfig(BaseModel):
     sleep_after_seconds: int = Field(default=600, ge=30, le=7200)
 
 
+class StudyHelperConfig(BaseModel):
+    """Passive Study / Quiz Helper settings (auto-adapts when screen shows a quiz or study problem)."""
+
+    enabled: bool = False
+
+
 class NotificationConfig(BaseModel):
     """Windows Toast and clipboard configuration."""
 
     aumid: str = "SYLVA.Agent"
     auto_copy_full_answer: bool = True
     toast_summary_max_chars: int = Field(default=180, ge=60, le=400)
-    show_analyzing_toast: bool = True
+    show_analyzing_toast: bool = False
 
 
 class AppConfig(BaseModel):
@@ -147,6 +153,7 @@ class AppConfig(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
+    study_helper: StudyHelperConfig = Field(default_factory=StudyHelperConfig)
     quick_chat: QuickChatConfig = Field(default_factory=QuickChatConfig)
     companion: CompanionConfig = Field(default_factory=CompanionConfig)
 
