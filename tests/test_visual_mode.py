@@ -424,3 +424,89 @@ def test_desktop_companion_cross_thread_quit_exits_qt_cleanly(
     assert app._running is False
     assert app._companion is None
     assert destroyed_flag is True
+
+
+def test_companion_idle_play_initiative_and_all_random_acts(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sylva.ui import companion_widget as cw
+
+    # 1. Config defaults & Settings UI toggle roundtrip
+    cfg = load_config(root_dir=tmp_path)
+    assert cfg.companion.idle_play_enabled is True
+    assert cfg.companion.idle_play_min_seconds == 120
+    assert cfg.companion.idle_play_max_seconds == 210
+
+    saved: list = []
+    win = show_settings_window(
+        config=cfg,
+        current_mode=OperatingMode.READ_ONLY,
+        autostart_enabled=False,
+        on_save=lambda new_cfg, _auto: saved.append(new_cfg),
+        auto_load_quota=False,
+    )
+    assert win.toggle_companion_idle_play.isChecked() is True
+    win.toggle_companion_idle_play.setChecked(False)
+    win.save_btn.click()
+    qt_app.processEvents()
+    assert len(saved) == 1
+    assert saved[0].companion.idle_play_enabled is False
+
+    # 2. Controlled monotonic clock to verify inactivity trigger, suppression, and all 6 acts
+    fake_now = [1000.0]
+    monkeypatch.setattr(cw.time, "monotonic", lambda: fake_now[0])
+
+    suppressed = [False]
+    widget = DesktopCompanionWidget()
+    widget.configure_idle_play(
+        enabled=True,
+        min_seconds=10.0,
+        max_seconds=10.0,
+        suppressed_fn=lambda: suppressed[0],
+    )
+    widget.spawn_at_default(show_now=True)
+    qt_app.processEvents()
+
+    # Suppressed (e.g. external busy callback) resets inactivity and does NOT start idle play
+    suppressed[0] = True
+    for _ in range(300):
+        fake_now[0] += 0.05
+        widget._on_tick()
+    assert widget._motion_mode == "idle"
+    assert widget._inactivity_elapsed == 0.0
+
+    # Unsuppressed inactivity triggers a random idle play act after delay
+    suppressed[0] = False
+    for _ in range(250):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._motion_mode.startswith("idle_"):
+            break
+    assert widget._motion_mode.startswith("idle_")
+    first_act = widget._last_idle_act
+    assert first_act in cw.IDLE_PLAY_ACTS
+
+    # Shortcut immediately interrupts active idle play and snaps home
+    widget.interrupt_for_shortcut()
+    assert widget._motion_mode == "idle"
+    assert widget._state == CompanionState.IDLE
+    assert widget.pos() == widget.default_pos()
+
+    # Every one of the 6 idle play acts completes cleanly back to idle at default_pos
+    geom = widget._screen_geom()
+    dpos = widget.default_pos()
+    for act in cw.IDLE_PLAY_ACTS:
+        widget.spawn_at_default(show_now=True)
+        started = widget._trigger_random_idle_play(geom, dpos, act_name=act)
+        assert started == act
+        for _ in range(600):
+            fake_now[0] += 0.05
+            widget._on_tick()
+            if widget._motion_mode == "idle" and widget._state == CompanionState.IDLE:
+                break
+        assert widget._motion_mode == "idle", f"{act} did not return to idle"
+        assert widget._state == CompanionState.IDLE
+        assert (widget.pos() - dpos).manhattanLength() <= 2
+        widget._micro_bubble.dismiss()
+
+    widget.shutdown()

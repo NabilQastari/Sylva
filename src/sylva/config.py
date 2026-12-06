@@ -109,6 +109,14 @@ class QuickChatConfig(BaseModel):
     max_history_turns: int = Field(default=30, ge=4, le=100)
 
 
+class CompanionConfig(BaseModel):
+    """Behavior settings for Desktop Companion idle initiative."""
+
+    idle_play_enabled: bool = True
+    idle_play_min_seconds: int = Field(default=120, ge=15, le=3600)
+    idle_play_max_seconds: int = Field(default=210, ge=15, le=3600)
+
+
 class NotificationConfig(BaseModel):
     """Windows Toast and clipboard configuration."""
 
@@ -139,6 +147,7 @@ class AppConfig(BaseModel):
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     quick_chat: QuickChatConfig = Field(default_factory=QuickChatConfig)
+    companion: CompanionConfig = Field(default_factory=CompanionConfig)
 
     # Runtime credentials loaded from environment / .env
     gemini_api_key: str = ""

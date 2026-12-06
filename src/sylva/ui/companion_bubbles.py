@@ -438,6 +438,7 @@ class CompanionMicroBubble(_AnchoredBubbleBase):
 
     def __init__(self) -> None:
         super().__init__(radius=12)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self._content = QWidget(self.card)
         layout = QVBoxLayout(self._content)
         layout.setContentsMargins(14, 8, 14, 8)

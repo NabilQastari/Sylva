@@ -258,6 +258,11 @@ class SylvaApp:
                 from sylva.ui.companion_widget import DesktopCompanionWidget
 
                 self._companion = DesktopCompanionWidget()
+            self._companion.configure_idle_play(
+                enabled=self.config.companion.idle_play_enabled,
+                min_seconds=float(self.config.companion.idle_play_min_seconds),
+                max_seconds=float(self.config.companion.idle_play_max_seconds),
+            )
             self._companion.spawn_at_default(show_now=True)
             if self._chat_window is not None:
                 self._chat_window.set_companion_theme(True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import time
 from collections import deque
 from typing import TYPE_CHECKING, Callable
@@ -35,6 +36,24 @@ EDGE_THROW_SPEED_THRESHOLD = 480.0
 LINGER_BEFORE_WALK_SEC = 3.5
 COOLDOWN_AFTER_DIZZY_SEC = 2.4
 OFFSCREEN_PAUSE_SEC = 1.45
+IDLE_PLAY_MIN_SEC = 120.0
+IDLE_PLAY_MAX_SEC = 210.0
+IDLE_PLAY_ACTS = (
+    "wander_stroll",
+    "happy_bounce",
+    "daydream_aha",
+    "edge_peekaboo",
+    "spin_and_dizzy",
+    "curious_chatter",
+)
+IDLE_CHATTER_LINES = (
+    "Sepi juga ya...",
+    "Lagi santai dulu~",
+    "Butuh cek layar? Panggil saja.",
+    "Peregangan sebentar...",
+    "Hitung-hitung piksel dulu...",
+    "Mode siaga tetap aktif.",
+)
 
 
 def compute_default_companion_pos(
@@ -142,6 +161,7 @@ class DesktopCompanionWidget(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         self._renderer = CompanionRenderer()
@@ -156,6 +176,24 @@ class DesktopCompanionWidget(QWidget):
         self._landing_squash = 0.0
         self._linger_elapsed = 0.0
         self._walk_mood = CompanionState.WALK_CALM
+
+        # Idle-play initiative state (random playful behaviors after inactivity)
+        self._idle_play_enabled = True
+        self._idle_play_min_sec = IDLE_PLAY_MIN_SEC
+        self._idle_play_max_sec = IDLE_PLAY_MAX_SEC
+        self._idle_play_suppressed_fn: Callable[[], bool] | None = None
+        self._inactivity_elapsed = 0.0
+        self._next_idle_play_delay = self._pick_idle_delay()
+        self._last_idle_act = ""
+        self._last_chatter_line = ""
+        self._idle_play_act = ""
+        self._idle_play_target = QPoint()
+        self._idle_play_step = 0
+        self._idle_play_hops_left = 0
+        self._idle_play_wiggles_left = 0
+        self._idle_play_pause_sec = 0.0
+        self._idle_play_ground_y = 0.0
+        self._idle_play_pause_state = CompanionState.IDLE
 
         # Drag / velocity tracking
         self._pressing = False
@@ -210,9 +248,43 @@ class DesktopCompanionWidget(QWidget):
         self.move(pos)
         self._set_state(CompanionState.IDLE)
         self._motion_mode = "idle"
+        self.reset_idle_play_timer()
         if show_now:
             self.show()
             self.raise_()
+
+    def _pick_idle_delay(self) -> float:
+        lo = max(1.0, float(min(self._idle_play_min_sec, self._idle_play_max_sec)))
+        hi = max(lo, float(max(self._idle_play_min_sec, self._idle_play_max_sec)))
+        return random.uniform(lo, hi)
+
+    def reset_idle_play_timer(self) -> None:
+        """Reset inactivity countdown and pick a fresh randomized idle-play interval."""
+        self._inactivity_elapsed = 0.0
+        self._next_idle_play_delay = self._pick_idle_delay()
+
+    def configure_idle_play(
+        self,
+        enabled: bool = True,
+        min_seconds: float = IDLE_PLAY_MIN_SEC,
+        max_seconds: float = IDLE_PLAY_MAX_SEC,
+        suppressed_fn: Callable[[], bool] | None = None,
+    ) -> None:
+        """Configure Desktop Companion idle-play initiative settings."""
+        self._idle_play_enabled = bool(enabled)
+        self._idle_play_min_sec = max(1.0, float(min_seconds))
+        self._idle_play_max_sec = max(self._idle_play_min_sec, float(max_seconds))
+        if suppressed_fn is not None:
+            self._idle_play_suppressed_fn = suppressed_fn
+        self.reset_idle_play_timer()
+
+    def _is_idle_play_suppressed(self) -> bool:
+        if self._idle_play_suppressed_fn is None:
+            return False
+        try:
+            return bool(self._idle_play_suppressed_fn())
+        except Exception:
+            return False
 
     def _set_state(self, new_state: CompanionState) -> None:
         if self._state != new_state:
@@ -252,6 +324,7 @@ class DesktopCompanionWidget(QWidget):
 
     def interrupt_for_shortcut(self) -> None:
         """Cancel any off-screen/return animation and snap cleanly to default position."""
+        self.reset_idle_play_timer()
         if self._motion_mode == "idle" and self.pos() == self.default_pos():
             return
         self._pressing = False
@@ -260,6 +333,8 @@ class DesktopCompanionWidget(QWidget):
         self._vel_y = 0.0
         self._landing_squash = 0.0
         self._shake_detector.reset()
+        self._idle_play_act = ""
+        self._micro_bubble.dismiss()
         pos = self.default_pos()
         self._pos_x = float(pos.x())
         self._pos_y = float(pos.y())
@@ -349,6 +424,7 @@ class DesktopCompanionWidget(QWidget):
             self._set_state(CompanionState.IDLE)
 
     def _on_chat_visibility_changed(self, visible: bool) -> None:
+        self.reset_idle_play_timer()
         if visible:
             self.interrupt_for_shortcut()
             if self._chat_window is not None:
@@ -358,6 +434,7 @@ class DesktopCompanionWidget(QWidget):
 
     def _on_bubble_closed(self) -> None:
         self._linger_elapsed = 0.0
+        self.reset_idle_play_timer()
 
     def shutdown(self) -> None:
         """Stop timers and hide companion plus all anchored bubbles on the GUI thread."""
@@ -439,6 +516,11 @@ class DesktopCompanionWidget(QWidget):
             self._drag_history.append((time.monotonic(), self._press_global))
             self._shake_detector.reset()
             self._linger_elapsed = 0.0
+            self.reset_idle_play_timer()
+            self._idle_play_act = ""
+            self._landing_squash = 0.0
+            self._vel_x = 0.0
+            self._vel_y = 0.0
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
@@ -569,14 +651,27 @@ class DesktopCompanionWidget(QWidget):
 
         elif self._motion_mode == "idle":
             displaced = (self.pos() - dpos).manhattanLength() > 8
-            if displaced and not self.has_blocking_ui() and self._state == CompanionState.IDLE:
+            if self.has_blocking_ui() or self._is_idle_play_suppressed():
+                self._linger_elapsed = 0.0
+                self._inactivity_elapsed = 0.0
+            elif displaced and self._state == CompanionState.IDLE:
                 self._linger_elapsed += dt
+                self._inactivity_elapsed = 0.0
                 if self._linger_elapsed >= LINGER_BEFORE_WALK_SEC:
                     self._linger_elapsed = 0.0
                     self._walk_mood = CompanionState.WALK_CALM
                     self._set_motion("walk_home")
-            elif self.has_blocking_ui():
-                self._linger_elapsed = 0.0
+            elif (
+                self._idle_play_enabled
+                and self.isVisible()
+                and self._state == CompanionState.IDLE
+            ):
+                self._inactivity_elapsed += dt
+                if self._inactivity_elapsed >= self._next_idle_play_delay:
+                    self._trigger_random_idle_play(geom, dpos)
+
+        elif self._motion_mode.startswith("idle_"):
+            self._step_idle_play(now, dt, geom, dpos)
 
         elif self._motion_mode == "walk_home":
             if self.has_blocking_ui() and self._walk_mood == CompanionState.WALK_CALM:
@@ -653,12 +748,208 @@ class DesktopCompanionWidget(QWidget):
 
         self.update()
 
-    def _step_walk_home(self, dt: float, target: QPoint) -> None:
-        self._set_state(self._walk_mood)
+    def _finish_idle_play(self) -> None:
+        self._idle_play_act = ""
+        self._landing_squash = 0.0
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+        self._facing = 1
+        self._walk_mood = CompanionState.WALK_CALM
+        self.reset_idle_play_timer()
+        self._set_state(CompanionState.IDLE)
+        self._set_motion("idle")
+
+    def _trigger_random_idle_play(
+        self,
+        geom: QRect,
+        dpos: QPoint,
+        act_name: str | None = None,
+    ) -> str:
+        """Start one randomized playful idle behavior to relieve boredom."""
+        if act_name is None:
+            pool = [act for act in IDLE_PLAY_ACTS if act != self._last_idle_act] or list(IDLE_PLAY_ACTS)
+            act = random.choice(pool)
+        else:
+            act = act_name
+
+        self._last_idle_act = act
+        self._idle_play_act = act
+        self._inactivity_elapsed = 0.0
+        self._pos_x = float(self.x())
+        self._pos_y = float(self.y())
+
+        if act == "wander_stroll":
+            min_x = geom.left() + 24
+            max_offset = max(90, min(460, dpos.x() - min_x))
+            min_offset = min(140, max_offset)
+            offset = random.randint(min_offset, max_offset)
+            target_x = max(min_x, dpos.x() - offset)
+            self._idle_play_target = QPoint(target_x, dpos.y())
+            self._idle_play_step = 0
+            self._set_state(CompanionState.WALK_CALM)
+            self._set_motion("idle_wander_walk")
+        elif act == "happy_bounce":
+            self._idle_play_hops_left = random.randint(2, 3)
+            self._idle_play_ground_y = float(dpos.y())
+            self._vel_y = -320.0
+            self._set_state(CompanionState.TAP_REACT)
+            self._set_motion("idle_hop_air")
+        elif act == "daydream_aha":
+            self._idle_play_pause_sec = random.uniform(2.2, 3.0)
+            self._set_state(CompanionState.THINKING)
+            self._set_motion("idle_daydream")
+        elif act == "edge_peekaboo":
+            edge_x = max(dpos.x(), geom.right() - self.width() - 8 + 1)
+            self._idle_play_target = QPoint(edge_x, dpos.y())
+            self._set_state(CompanionState.WALK_CALM)
+            self._set_motion("idle_peek_walk_out")
+        elif act == "spin_and_dizzy":
+            self._idle_play_wiggles_left = 6
+            self._facing = -1
+            self._set_state(CompanionState.WALK_CALM)
+            self._set_motion("idle_spin_wiggle")
+        else:
+            # curious_chatter
+            lines = [ln for ln in IDLE_CHATTER_LINES if ln != self._last_chatter_line] or list(IDLE_CHATTER_LINES)
+            line = random.choice(lines)
+            self._last_chatter_line = line
+            self._idle_play_pause_sec = 2.0
+            self._set_state(CompanionState.SPEAKING)
+            self._set_motion("idle_chatter")
+            self._micro_bubble.show_message(line, self.visual_anchor_rect(), duration_ms=2100)
+
+        return act
+
+    def _step_idle_play(self, now: float, dt: float, geom: QRect, dpos: QPoint) -> None:
+        if self._is_idle_play_suppressed():
+            self._micro_bubble.dismiss()
+            if (self.pos() - dpos).manhattanLength() > 8:
+                self._idle_play_act = ""
+                self._walk_mood = CompanionState.WALK_CALM
+                self._set_motion("walk_home")
+            else:
+                self._finish_idle_play()
+            return
+
+        elapsed = now - self._phase_started_at
+
+        if self._motion_mode == "idle_wander_walk":
+            if self._step_walk_to(dt, self._idle_play_target, speed=78.0, state=CompanionState.WALK_CALM):
+                self._idle_play_pause_sec = random.uniform(1.4, 2.3)
+                self._idle_play_pause_state = random.choice((CompanionState.IDLE, CompanionState.THINKING))
+                self._facing = 1
+                self._set_state(self._idle_play_pause_state)
+                self._set_motion("idle_wander_pause")
+
+        elif self._motion_mode == "idle_wander_pause":
+            if elapsed >= self._idle_play_pause_sec:
+                if self._idle_play_step == 0 and random.random() < 0.45:
+                    self._idle_play_step = 1
+                    min_x = geom.left() + 24
+                    max_x = max(min_x, dpos.x() - 40)
+                    next_x = random.randint(min_x, max_x)
+                    self._idle_play_target = QPoint(next_x, dpos.y())
+                    self._set_state(CompanionState.WALK_CALM)
+                    self._set_motion("idle_wander_walk")
+                else:
+                    self._idle_play_act = ""
+                    self._walk_mood = CompanionState.WALK_CALM
+                    self._set_motion("walk_home")
+
+        elif self._motion_mode == "idle_hop_air":
+            self._vel_y += 2200.0 * dt
+            self._pos_y += self._vel_y * dt
+            if self._pos_y >= self._idle_play_ground_y:
+                self._pos_y = self._idle_play_ground_y
+                self._vel_y = 0.0
+                self._landing_squash = 0.55
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._idle_play_hops_left -= 1
+                self._set_motion("idle_hop_land")
+            else:
+                self.move(round(self._pos_x), round(self._pos_y))
+
+        elif self._motion_mode == "idle_hop_land":
+            self._landing_squash = max(0.0, 0.55 * (1.0 - elapsed / 0.16))
+            if elapsed >= 0.18:
+                self._landing_squash = 0.0
+                if self._idle_play_hops_left > 0:
+                    self._vel_y = -320.0
+                    self._set_state(CompanionState.TAP_REACT)
+                    self._set_motion("idle_hop_air")
+                else:
+                    self._finish_idle_play()
+
+        elif self._motion_mode == "idle_daydream":
+            if elapsed >= self._idle_play_pause_sec:
+                self._set_state(random.choice((CompanionState.SURPRISED, CompanionState.TAP_REACT)))
+                self._set_motion("idle_daydream_aha")
+
+        elif self._motion_mode == "idle_daydream_aha":
+            if elapsed >= 0.85:
+                self._finish_idle_play()
+
+        elif self._motion_mode == "idle_peek_walk_out":
+            if self._step_walk_to(dt, self._idle_play_target, speed=80.0, state=CompanionState.WALK_CALM):
+                self._peek_edge = "right"
+                self._peek_start_x = self._pos_x
+                self._peek_target_x = float(geom.right() - self.width() + 24)
+                self._facing = -1
+                self._set_state(CompanionState.PEEK_ANNOYED)
+                self._set_motion("idle_peek_in")
+
+        elif self._motion_mode == "idle_peek_in":
+            progress = min(1.0, elapsed / 0.38)
+            eased = 1.0 - (1.0 - progress) ** 3
+            self._pos_x = self._peek_start_x + (self._peek_target_x - self._peek_start_x) * eased
+            self.move(round(self._pos_x), round(self._pos_y))
+            if progress >= 1.0:
+                self._set_motion("idle_peek_hold")
+
+        elif self._motion_mode == "idle_peek_hold":
+            if elapsed >= 1.75:
+                self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._idle_play_act = ""
+                self._walk_mood = CompanionState.WALK_CALM
+                self._set_motion("walk_home")
+
+        elif self._motion_mode == "idle_spin_wiggle":
+            if elapsed >= 0.18:
+                self._idle_play_wiggles_left -= 1
+                if self._idle_play_wiggles_left > 0:
+                    self._facing *= -1
+                    self._set_motion("idle_spin_wiggle")
+                else:
+                    self._facing = 1
+                    self._set_state(CompanionState.DIZZY)
+                    self._set_motion("idle_spin_dizzy")
+
+        elif self._motion_mode == "idle_spin_dizzy":
+            if elapsed >= 1.45:
+                self._set_state(CompanionState.TAP_REACT)
+                self._set_motion("idle_spin_recover")
+
+        elif self._motion_mode == "idle_spin_recover":
+            if elapsed >= 0.65:
+                self._finish_idle_play()
+
+        elif self._motion_mode == "idle_chatter":
+            if elapsed >= self._idle_play_pause_sec:
+                self._finish_idle_play()
+
+    def _step_walk_to(
+        self,
+        dt: float,
+        target: QPoint,
+        speed: float,
+        state: CompanionState,
+    ) -> bool:
+        """Advance one frame toward `target`; return True when reached."""
+        self._set_state(state)
         dx = float(target.x()) - self._pos_x
         dy = float(target.y()) - self._pos_y
         dist = math.hypot(dx, dy)
-        speed = 105.0 if self._walk_mood == CompanionState.WALK_ANNOYED else 85.0
 
         if abs(dx) > 1.0:
             self._facing = 1 if dx > 0 else -1
@@ -668,14 +959,22 @@ class DesktopCompanionWidget(QWidget):
             self._pos_x = float(target.x())
             self._pos_y = float(target.y())
             self.move(target)
-            self._set_state(CompanionState.IDLE)
-            self._set_motion("idle")
-            return
+            self.reposition_anchored_windows()
+            return True
 
         self._pos_x += (dx / dist) * step
         self._pos_y += (dy / dist) * step
         self.move(round(self._pos_x), round(self._pos_y))
         self.reposition_anchored_windows()
+        return False
+
+    def _step_walk_home(self, dt: float, target: QPoint) -> None:
+        speed = 105.0 if self._walk_mood == CompanionState.WALK_ANNOYED else 85.0
+        if self._step_walk_to(dt, target, speed=speed, state=self._walk_mood):
+            self._facing = 1
+            self.reset_idle_play_timer()
+            self._set_state(CompanionState.IDLE)
+            self._set_motion("idle")
 
     def _step_throw_fly(self, dt: float, geom: QRect) -> None:
         # Smooth projectile arc with subtle gravity for left/right/up throws
