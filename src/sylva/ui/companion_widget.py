@@ -1,0 +1,761 @@
+"""Interactive Desktop Companion widget with 4-edge throw physics and anchored bubbles."""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from typing import TYPE_CHECKING, Callable
+
+from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt
+from PySide6.QtGui import QCursor, QGuiApplication, QMouseEvent, QPainter
+from PySide6.QtWidgets import QWidget
+
+from sylva.config import OperatingMode
+from sylva.ui.companion_bubbles import (
+    CompanionMicroBubble,
+    CompanionOutputBubble,
+    CompanionPromptBubble,
+    CompanionThinkingBubble,
+)
+from sylva.ui.companion_renderer import (
+    CompanionRenderer,
+    CompanionState,
+    build_pose_for_state,
+)
+
+if TYPE_CHECKING:
+    from sylva.ui.quick_chat import QuickChatWindow
+
+COMPANION_SIZE = 96
+DEFAULT_MARGIN_PX = 24
+TAP_DISTANCE_PX = 6
+THROW_SPEED_THRESHOLD = 850.0
+EDGE_THROW_SPEED_THRESHOLD = 480.0
+LINGER_BEFORE_WALK_SEC = 3.5
+COOLDOWN_AFTER_DIZZY_SEC = 2.4
+OFFSCREEN_PAUSE_SEC = 1.45
+
+
+def compute_default_companion_pos(
+    screen_geom: QRect,
+    size: int = COMPANION_SIZE,
+    margin: int = DEFAULT_MARGIN_PX,
+) -> QPoint:
+    """Return the bottom-right default anchor coordinate inside screen_geom."""
+    x = screen_geom.right() - size - margin + 1
+    y = screen_geom.bottom() - size - margin + 1
+    return QPoint(max(screen_geom.left() + 8, x), max(screen_geom.top() + 8, y))
+
+
+def classify_throw(
+    vx: float,
+    vy: float,
+    pos: QPoint,
+    size: QSize,
+    screen_geom: QRect,
+) -> str | None:
+    """Classify a fast drag release into 'left' | 'right' | 'up' | 'down' or None."""
+    speed = math.hypot(vx, vy)
+    near_left = pos.x() <= screen_geom.left() + 28
+    near_right = (pos.x() + size.width()) >= screen_geom.right() - 28
+    near_top = pos.y() <= screen_geom.top() + 28
+    near_bottom = (pos.y() + size.height()) >= screen_geom.bottom() - 28
+
+    if abs(vx) >= abs(vy):
+        if vx < 0 and (speed >= THROW_SPEED_THRESHOLD or (near_left and abs(vx) >= EDGE_THROW_SPEED_THRESHOLD)):
+            return "left"
+        if vx > 0 and (speed >= THROW_SPEED_THRESHOLD or (near_right and abs(vx) >= EDGE_THROW_SPEED_THRESHOLD)):
+            return "right"
+    else:
+        if vy < 0 and (speed >= THROW_SPEED_THRESHOLD or (near_top and abs(vy) >= EDGE_THROW_SPEED_THRESHOLD)):
+            return "up"
+        if vy > 0 and (speed >= THROW_SPEED_THRESHOLD or (near_bottom and abs(vy) >= EDGE_THROW_SPEED_THRESHOLD)):
+            return "down"
+    return None
+
+
+class ShakeDetector:
+    """Detects sustained rapid spinning or shaking during drag -> dizzy -> crying."""
+
+    def __init__(self) -> None:
+        self._samples: deque[tuple[float, float, float]] = deque()
+        self._high_energy_since: float | None = None
+        self._crying_triggered = False
+
+    def reset(self) -> None:
+        self._samples.clear()
+        self._high_energy_since = None
+        self._crying_triggered = False
+
+    def feed(self, now: float, vx: float, vy: float) -> CompanionState:
+        """Feed instantaneous velocity and return SURPRISED, DIZZY, or CRYING."""
+        self._samples.append((now, vx, vy))
+        cutoff = now - 0.9
+        while self._samples and self._samples[0][0] < cutoff:
+            self._samples.popleft()
+
+        speed = math.hypot(vx, vy)
+        reversals = 0
+        prev_vx = 0.0
+        prev_vy = 0.0
+        has_prev = False
+        active_samples = 0
+
+        for _, svx, svy in self._samples:
+            sp = math.hypot(svx, svy)
+            if sp < 380.0:
+                continue
+            active_samples += 1
+            if has_prev and (svx * prev_vx + svy * prev_vy) < -80000.0:
+                reversals += 1
+            prev_vx, prev_vy = svx, svy
+            has_prev = True
+
+        shaking_now = (reversals >= 2 and active_samples >= 4) or (speed > 1300.0 and active_samples >= 6)
+        if shaking_now:
+            if self._high_energy_since is None:
+                self._high_energy_since = now
+            duration = now - self._high_energy_since
+            if duration >= 1.9 or self._crying_triggered:
+                self._crying_triggered = True
+                return CompanionState.CRYING
+            if duration >= 0.45 or reversals >= 3:
+                return CompanionState.DIZZY
+        elif self._high_energy_since is not None and speed < 240.0 and active_samples <= 1:
+            self._high_energy_since = None
+
+        if self._crying_triggered:
+            return CompanionState.CRYING
+        return CompanionState.SURPRISED
+
+
+class DesktopCompanionWidget(QWidget):
+    """Always-on-top transparent Capsule Bot with 60fps physics and anchored UI bubbles."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.setFixedSize(COMPANION_SIZE, COMPANION_SIZE)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+        self._renderer = CompanionRenderer()
+        self._state = CompanionState.IDLE
+        self._motion_mode = "idle"
+        self._state_started_at = time.monotonic()
+        self._phase_started_at = self._state_started_at
+        self._last_tick_at = self._state_started_at
+
+        self._facing = 1
+        self._peek_edge = "left"
+        self._landing_squash = 0.0
+        self._linger_elapsed = 0.0
+        self._walk_mood = CompanionState.WALK_CALM
+
+        # Drag / velocity tracking
+        self._pressing = False
+        self._dragging = False
+        self._press_global = QPoint()
+        self._drag_offset = QPoint()
+        self._drag_history: deque[tuple[float, QPoint]] = deque(maxlen=16)
+        self._shake_detector = ShakeDetector()
+
+        # Throw / gravity physics state
+        self._throw_dir = "left"
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+        self._pos_x = 0.0
+        self._pos_y = 0.0
+        self._peek_start_x = 0.0
+        self._peek_target_x = 0.0
+        self._climb_start_y = 0.0
+        self._climb_target_y = 0.0
+
+        # Anchored UI children
+        self._micro_bubble = CompanionMicroBubble()
+        self._thinking_bubble = CompanionThinkingBubble()
+        self._output_bubble = CompanionOutputBubble()
+        self._prompt_bubble: CompanionPromptBubble | None = None
+        self._chat_window: QuickChatWindow | None = None
+        self._tap_counter = 0
+
+        for bubble in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+            bubble.closed.connect(self._on_bubble_closed)
+
+        self._tick_timer = QTimer(self)
+        self._tick_timer.setInterval(16)
+        self._tick_timer.timeout.connect(self._on_tick)
+        self._tick_timer.start()
+
+        self.spawn_at_default(show_now=False)
+
+    def _screen_geom(self) -> QRect:
+        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            return screen.availableGeometry()
+        return QRect(0, 0, 1920, 1080)
+
+    def default_pos(self) -> QPoint:
+        return compute_default_companion_pos(self._screen_geom(), size=self.width())
+
+    def spawn_at_default(self, show_now: bool = True) -> None:
+        pos = self.default_pos()
+        self._pos_x = float(pos.x())
+        self._pos_y = float(pos.y())
+        self.move(pos)
+        self._set_state(CompanionState.IDLE)
+        self._motion_mode = "idle"
+        if show_now:
+            self.show()
+            self.raise_()
+
+    def _set_state(self, new_state: CompanionState) -> None:
+        if self._state != new_state:
+            self._state = new_state
+            self._state_started_at = time.monotonic()
+            self.update()
+
+    def _set_motion(self, mode: str) -> None:
+        self._motion_mode = mode
+        self._phase_started_at = time.monotonic()
+
+    def has_blocking_ui(self) -> bool:
+        """Return True if any anchored bubble or Quick Chat is visible or hovered."""
+        for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+            if b.isVisible() or b.is_hovered():
+                return True
+        if self._prompt_bubble is not None and (self._prompt_bubble.isVisible() or self._prompt_bubble.is_hovered()):
+            return True
+        if self._chat_window is not None and self._chat_window.isVisible():
+            return True
+        return False
+
+    def visual_anchor_rect(self) -> QRect:
+        """Tight screen rect around the visible Capsule Bot silhouette inside the 96x96 canvas."""
+        return QRect(self.x() + 20, self.y() + 18, 56, 62)
+
+    def reposition_anchored_windows(self) -> None:
+        """Move any open anchored bubbles and Quick Chat to follow the companion."""
+        rect = self.visual_anchor_rect()
+        for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+            if b.isVisible():
+                b.anchor_to(rect)
+        if self._prompt_bubble is not None and self._prompt_bubble.isVisible():
+            self._prompt_bubble.anchor_to(rect)
+        if self._chat_window is not None and self._chat_window.isVisible():
+            self._chat_window.anchor_to_rect(rect)
+
+    def interrupt_for_shortcut(self) -> None:
+        """Cancel any off-screen/return animation and snap cleanly to default position."""
+        if self._motion_mode == "idle" and self.pos() == self.default_pos():
+            return
+        self._pressing = False
+        self._dragging = False
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+        self._landing_squash = 0.0
+        self._shake_detector.reset()
+        pos = self.default_pos()
+        self._pos_x = float(pos.x())
+        self._pos_y = float(pos.y())
+        self.move(pos)
+        self._motion_mode = "idle"
+        self._linger_elapsed = 0.0
+        self._set_state(CompanionState.IDLE)
+        self.show()
+        self.raise_()
+        self.reposition_anchored_windows()
+
+    def set_thinking(self, thinking: bool, label: str = "...") -> None:
+        """Enter or leave thinking state with the compact '...' bubble."""
+        if thinking:
+            self.interrupt_for_shortcut()
+            self._output_bubble.dismiss()
+            self._micro_bubble.dismiss()
+            self._set_state(CompanionState.THINKING)
+            self._thinking_bubble.show_thinking(self.visual_anchor_rect(), label=label)
+        else:
+            self._thinking_bubble.dismiss()
+            if self._state == CompanionState.THINKING:
+                self._set_state(CompanionState.IDLE)
+
+    def show_output_bubble(
+        self,
+        title: str,
+        summary: str,
+        mode: OperatingMode = OperatingMode.READ_ONLY,
+        full_text: str = "",
+        show_actions_row: bool = True,
+        on_detail: Callable[[], None] | None = None,
+        action_count: int = 0,
+        on_run: Callable[[], None] | None = None,
+        on_cancel: Callable[[], None] | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
+        """Stop thinking, enter speaking briefly, and display the anchored output bubble."""
+        self.interrupt_for_shortcut()
+        self._thinking_bubble.dismiss()
+        self._micro_bubble.dismiss()
+        self._set_state(CompanionState.SPEAKING)
+        self._output_bubble.show_output(
+            title=title,
+            summary=summary,
+            anchor_rect=self.visual_anchor_rect(),
+            mode=mode,
+            full_text=full_text,
+            show_actions_row=show_actions_row,
+            on_detail=on_detail,
+            action_count=action_count,
+            on_run=on_run,
+            on_cancel=on_cancel,
+            duration_ms=duration_ms,
+        )
+        QTimer.singleShot(1600, self._finish_speaking_pose)
+
+    def _finish_speaking_pose(self) -> None:
+        if self._state == CompanionState.SPEAKING and self._motion_mode == "idle":
+            self._set_state(CompanionState.IDLE)
+
+    def open_prompt_bubble(self, mode: OperatingMode, on_submit: Callable[[str], None]) -> CompanionPromptBubble:
+        """Open the anchored Quick Prompt input bubble next to the companion."""
+        self.interrupt_for_shortcut()
+        self._output_bubble.dismiss()
+        self._micro_bubble.dismiss()
+        if self._prompt_bubble is None:
+            self._prompt_bubble = CompanionPromptBubble(mode=mode, on_submit=on_submit)
+            self._prompt_bubble.closed.connect(self._on_bubble_closed)
+        else:
+            self._prompt_bubble._on_submit = on_submit
+        self._prompt_bubble.open_for_anchor(mode=mode, anchor_rect=self.visual_anchor_rect())
+        return self._prompt_bubble
+
+    def attach_quick_chat(self, chat_window: QuickChatWindow) -> None:
+        """Attach QuickChatWindow so it anchors to the companion and follows drags."""
+        if self._chat_window is chat_window:
+            return
+        self._chat_window = chat_window
+        chat_window.busy_changed.connect(self._on_chat_busy_changed)
+        chat_window.visibility_changed.connect(self._on_chat_visibility_changed)
+
+    def _on_chat_busy_changed(self, busy: bool) -> None:
+        if busy:
+            self._set_state(CompanionState.THINKING)
+        elif self._state == CompanionState.THINKING:
+            self._set_state(CompanionState.IDLE)
+
+    def _on_chat_visibility_changed(self, visible: bool) -> None:
+        if visible:
+            self.interrupt_for_shortcut()
+            if self._chat_window is not None:
+                self._chat_window.anchor_to_rect(self.visual_anchor_rect())
+        else:
+            self._linger_elapsed = 0.0
+
+    def _on_bubble_closed(self) -> None:
+        self._linger_elapsed = 0.0
+
+    def shutdown(self) -> None:
+        """Stop timers and hide companion plus all anchored bubbles on the GUI thread."""
+        self._tick_timer.stop()
+        for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+            b.dismiss()
+            b.hide()
+            b.close()
+            b.deleteLater()
+        if self._prompt_bubble is not None:
+            self._prompt_bubble.dismiss()
+            self._prompt_bubble.hide()
+            self._prompt_bubble.close()
+            self._prompt_bubble.deleteLater()
+        if self._chat_window is not None:
+            self._chat_window.clear_anchor()
+        self.hide()
+        self.close()
+        self.deleteLater()
+
+    def _compute_drag_velocity(self, now: float | None = None) -> tuple[float, float]:
+        ref = now if now is not None else time.monotonic()
+        cutoff = ref - 0.11
+        recent = [(t, p) for (t, p) in self._drag_history if t >= cutoff]
+        if len(recent) < 2:
+            return (0.0, 0.0)
+        t0, p0 = recent[0]
+        t1, p1 = recent[-1]
+        dt = t1 - t0
+        if dt < 0.012:
+            return (0.0, 0.0)
+        return ((p1.x() - p0.x()) / dt, (p1.y() - p0.y()) / dt)
+
+    def _start_throw(self, direction: str, vx: float, vy: float) -> None:
+        self._throw_dir = direction
+        self._pos_x = float(self.x())
+        self._pos_y = float(self.y())
+        if direction == "left":
+            self._vel_x = max(-2200.0, min(vx, -1150.0))
+            self._vel_y = max(-650.0, min(650.0, vy * 0.45))
+        elif direction == "right":
+            self._vel_x = min(2200.0, max(vx, 1150.0))
+            self._vel_y = max(-650.0, min(650.0, vy * 0.45))
+        elif direction == "up":
+            self._vel_x = max(-600.0, min(600.0, vx * 0.4))
+            self._vel_y = max(-2200.0, min(vy, -1150.0))
+        else:
+            self._vel_x = max(-600.0, min(600.0, vx * 0.4))
+            self._vel_y = min(2200.0, max(vy, 1150.0))
+        self._set_state(CompanionState.SURPRISED)
+        self._set_motion("throw_fly")
+
+    def _begin_ground_or_drop(self, dpos: QPoint) -> None:
+        """If above ground level, fall under gravity first before lingering/walking home."""
+        ground_y = dpos.y()
+        if self._pos_y < float(ground_y - 6):
+            self._vel_x = 0.0
+            self._vel_y = 60.0
+            self._landing_squash = 0.0
+            drop_dist = float(ground_y) - self._pos_y
+            self._set_state(CompanionState.SURPRISED if drop_dist > 85.0 else CompanionState.IDLE)
+            self._set_motion("gravity_drop")
+        else:
+            self._pos_y = float(ground_y)
+            self.move(round(self._pos_x), round(self._pos_y))
+            self.reposition_anchored_windows()
+            self._linger_elapsed = 0.0
+            self._walk_mood = CompanionState.WALK_CALM
+            self._set_state(CompanionState.IDLE)
+            self._set_motion("idle")
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressing = True
+            self._dragging = False
+            self._press_global = event.globalPosition().toPoint()
+            self._drag_offset = self._press_global - self.frameGeometry().topLeft()
+            self._drag_history.clear()
+            self._drag_history.append((time.monotonic(), self._press_global))
+            self._shake_detector.reset()
+            self._linger_elapsed = 0.0
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if not self._pressing or not (event.buttons() & Qt.MouseButton.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+
+        gpos = event.globalPosition().toPoint()
+        if not self._dragging and (gpos - self._press_global).manhattanLength() >= TAP_DISTANCE_PX:
+            self._dragging = True
+            self._set_motion("dragging")
+            self._set_state(CompanionState.SURPRISED)
+
+        if self._dragging:
+            now = time.monotonic()
+            self._drag_history.append((now, gpos))
+            new_pos = gpos - self._drag_offset
+            self._pos_x = float(new_pos.x())
+            self._pos_y = float(new_pos.y())
+            self.move(new_pos)
+            self.reposition_anchored_windows()
+
+            vx, vy = self._compute_drag_velocity(now)
+            mood_state = self._shake_detector.feed(now, vx, vy)
+            self._set_state(mood_state)
+
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton or not self._pressing:
+            super().mouseReleaseEvent(event)
+            return
+
+        self._pressing = False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+        if not self._dragging:
+            self._output_bubble.dismiss()
+            self._tap_counter += 1
+            notes = ("Siap", "Ada yang perlu dicek?", "Tekan shortcut untuk analisis")
+            msg = notes[self._tap_counter % len(notes)]
+            self._set_state(CompanionState.TAP_REACT)
+            self._set_motion("tap_pause")
+            self._micro_bubble.show_message(msg, self.visual_anchor_rect(), duration_ms=1500)
+            event.accept()
+            return
+
+        self._dragging = False
+        now = time.monotonic()
+        vx, vy = self._compute_drag_velocity(now)
+        geom = self._screen_geom()
+        dpos = self.default_pos()
+
+        # If shaken dizzy or crying, rest at current/ground spot before returning
+        if self._state in (CompanionState.DIZZY, CompanionState.CRYING):
+            clamped = self._clamp_to_screen(self.pos(), geom)
+            self._pos_x, self._pos_y = float(clamped.x()), float(clamped.y())
+            self.move(clamped)
+            self.reposition_anchored_windows()
+            self._set_motion("cooldown_rest")
+            event.accept()
+            return
+
+        # Fast throw toward any of the 4 screen edges
+        throw_dir = classify_throw(vx, vy, self.pos(), self.size(), geom)
+        if throw_dir is not None and not self.has_blocking_ui():
+            self._start_throw(throw_dir, vx, vy)
+            event.accept()
+            return
+
+        # Normal release: clamp horizontally, then fall under gravity if lifted above ground
+        clamped = self._clamp_to_screen(self.pos(), geom)
+        self._pos_x, self._pos_y = float(clamped.x()), float(clamped.y())
+        self.move(clamped)
+        self._begin_ground_or_drop(dpos)
+        event.accept()
+
+    @staticmethod
+    def _clamp_to_screen(pos: QPoint, geom: QRect) -> QPoint:
+        x = max(geom.left() + 8, min(pos.x(), geom.right() - COMPANION_SIZE - 8 + 1))
+        y = max(geom.top() + 8, min(pos.y(), geom.bottom() - COMPANION_SIZE - 8 + 1))
+        return QPoint(x, y)
+
+    def _on_tick(self) -> None:
+        now = time.monotonic()
+        dt = min(0.05, max(0.004, now - self._last_tick_at))
+        self._last_tick_at = now
+        geom = self._screen_geom()
+        dpos = self.default_pos()
+
+        if self._motion_mode == "tap_pause":
+            if now - self._phase_started_at >= 0.70:
+                self._set_state(CompanionState.IDLE)
+                self._set_motion("idle")
+
+        elif self._motion_mode == "cooldown_rest":
+            if now - self._phase_started_at >= COOLDOWN_AFTER_DIZZY_SEC:
+                self._begin_ground_or_drop(dpos)
+
+        elif self._motion_mode == "gravity_drop":
+            self._vel_y += 2350.0 * dt
+            self._pos_y += self._vel_y * dt
+            ground_y = float(dpos.y())
+            if self._pos_y >= ground_y:
+                self._pos_y = ground_y
+                self._vel_y = 0.0
+                self._landing_squash = 0.65
+                self.move(round(self._pos_x), round(self._pos_y))
+                self.reposition_anchored_windows()
+                self._set_state(CompanionState.TAP_REACT)
+                self._set_motion("drop_land")
+            else:
+                self.move(round(self._pos_x), round(self._pos_y))
+                self.reposition_anchored_windows()
+
+        elif self._motion_mode == "drop_land":
+            elapsed = now - self._phase_started_at
+            self._landing_squash = max(0.0, 0.65 * (1.0 - elapsed / 0.25))
+            if elapsed >= 0.28:
+                self._landing_squash = 0.0
+                self._linger_elapsed = 0.0
+                self._walk_mood = CompanionState.WALK_CALM
+                self._set_state(CompanionState.IDLE)
+                self._set_motion("idle")
+
+        elif self._motion_mode == "idle":
+            displaced = (self.pos() - dpos).manhattanLength() > 8
+            if displaced and not self.has_blocking_ui() and self._state == CompanionState.IDLE:
+                self._linger_elapsed += dt
+                if self._linger_elapsed >= LINGER_BEFORE_WALK_SEC:
+                    self._linger_elapsed = 0.0
+                    self._walk_mood = CompanionState.WALK_CALM
+                    self._set_motion("walk_home")
+            elif self.has_blocking_ui():
+                self._linger_elapsed = 0.0
+
+        elif self._motion_mode == "walk_home":
+            if self.has_blocking_ui() and self._walk_mood == CompanionState.WALK_CALM:
+                self._set_state(CompanionState.IDLE)
+                self._set_motion("idle")
+            else:
+                self._step_walk_home(dt, dpos)
+
+        elif self._motion_mode == "throw_fly":
+            self._step_throw_fly(dt, geom)
+
+        elif self._motion_mode == "offscreen_pause":
+            if now - self._phase_started_at >= OFFSCREEN_PAUSE_SEC:
+                self._begin_edge_recovery(geom, dpos)
+
+        elif self._motion_mode == "edge_peek_in":
+            progress = min(1.0, (now - self._phase_started_at) / 0.42)
+            eased = 1.0 - (1.0 - progress) ** 3
+            self._pos_x = self._peek_start_x + (self._peek_target_x - self._peek_start_x) * eased
+            self.move(round(self._pos_x), round(self._pos_y))
+            if progress >= 1.0:
+                self._set_motion("edge_peek")
+
+        elif self._motion_mode == "edge_peek":
+            if now - self._phase_started_at >= 1.65:
+                if self._peek_edge == "left":
+                    self._pos_x = float(geom.left() + 8)
+                else:
+                    self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._walk_mood = CompanionState.WALK_ANNOYED
+                self._set_motion("walk_home")
+
+        elif self._motion_mode == "edge_climb":
+            progress = min(1.0, (now - self._phase_started_at) / 2.20)
+            # Smooth ease-in-out climb
+            eased = 0.5 - 0.5 * math.cos(progress * math.pi)
+            self._pos_y = self._climb_start_y + (self._climb_target_y - self._climb_start_y) * eased
+            self.move(round(self._pos_x), round(self._pos_y))
+            if progress >= 1.0:
+                self._set_motion("climb_pause")
+
+        elif self._motion_mode == "climb_pause":
+            if now - self._phase_started_at >= 0.45:
+                self._walk_mood = CompanionState.WALK_ANNOYED
+                self._set_motion("walk_home")
+
+        elif self._motion_mode == "meteor_fall":
+            self._vel_y += 2400.0 * dt
+            self._pos_y += self._vel_y * dt
+            if self._pos_y >= dpos.y():
+                self._pos_y = float(dpos.y())
+                self._vel_y = 0.0
+                self._landing_squash = 1.0
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._set_motion("meteor_land")
+            else:
+                self.move(round(self._pos_x), round(self._pos_y))
+
+        elif self._motion_mode == "meteor_land":
+            elapsed = now - self._phase_started_at
+            self._landing_squash = max(0.0, 1.0 - elapsed / 0.38)
+            if elapsed >= 1.10:
+                self._landing_squash = 0.0
+                if abs(self._pos_x - dpos.x()) > 8:
+                    self._walk_mood = CompanionState.WALK_ANNOYED
+                    self._set_motion("walk_home")
+                else:
+                    self._pos_x = float(dpos.x())
+                    self._pos_y = float(dpos.y())
+                    self.move(dpos)
+                    self._set_state(CompanionState.IDLE)
+                    self._set_motion("idle")
+
+        self.update()
+
+    def _step_walk_home(self, dt: float, target: QPoint) -> None:
+        self._set_state(self._walk_mood)
+        dx = float(target.x()) - self._pos_x
+        dy = float(target.y()) - self._pos_y
+        dist = math.hypot(dx, dy)
+        speed = 105.0 if self._walk_mood == CompanionState.WALK_ANNOYED else 85.0
+
+        if abs(dx) > 1.0:
+            self._facing = 1 if dx > 0 else -1
+
+        step = speed * dt
+        if dist <= step:
+            self._pos_x = float(target.x())
+            self._pos_y = float(target.y())
+            self.move(target)
+            self._set_state(CompanionState.IDLE)
+            self._set_motion("idle")
+            return
+
+        self._pos_x += (dx / dist) * step
+        self._pos_y += (dy / dist) * step
+        self.move(round(self._pos_x), round(self._pos_y))
+        self.reposition_anchored_windows()
+
+    def _step_throw_fly(self, dt: float, geom: QRect) -> None:
+        # Smooth projectile arc with subtle gravity for left/right/up throws
+        if self._throw_dir in ("left", "right", "up"):
+            self._vel_y += 480.0 * dt
+        self._pos_x += self._vel_x * dt
+        self._pos_y += self._vel_y * dt
+        self.move(round(self._pos_x), round(self._pos_y))
+
+        off_left = self._pos_x <= geom.left() - self.width() - 8
+        off_right = self._pos_x >= geom.right() + 9
+        off_up = self._pos_y <= geom.top() - self.height() - 8
+        off_down = self._pos_y >= geom.bottom() + 9
+
+        if (
+            (self._throw_dir == "left" and off_left)
+            or (self._throw_dir == "right" and off_right)
+            or (self._throw_dir == "up" and off_up)
+            or (self._throw_dir == "down" and off_down)
+        ):
+            self._set_motion("offscreen_pause")
+
+    def _begin_edge_recovery(self, geom: QRect, dpos: QPoint) -> None:
+        if self._throw_dir in ("left", "right"):
+            self._peek_edge = self._throw_dir
+            self._pos_y = float(max(geom.top() + 32, min(round(self._pos_y), geom.bottom() - self.height() - 24)))
+            if self._throw_dir == "left":
+                self._peek_start_x = float(geom.left() - self.width())
+                self._peek_target_x = float(geom.left() - 24)
+                self._facing = 1
+            else:
+                self._peek_start_x = float(geom.right() + 4)
+                self._peek_target_x = float(geom.right() - self.width() + 24)
+                self._facing = -1
+            self._pos_x = self._peek_start_x
+            self.move(round(self._pos_x), round(self._pos_y))
+            self._set_state(CompanionState.PEEK_ANNOYED)
+            self._set_motion("edge_peek_in")
+        elif self._throw_dir == "down":
+            self._pos_x = float(max(geom.left() + 24, min(round(self._pos_x), geom.right() - self.width() - 24)))
+            self._climb_start_y = float(geom.bottom() + 8)
+            self._climb_target_y = float(geom.bottom() - self.height() - DEFAULT_MARGIN_PX + 1)
+            self._pos_y = self._climb_start_y
+            self.move(round(self._pos_x), round(self._pos_y))
+            self._set_state(CompanionState.CLIMB_SAD)
+            self._set_motion("edge_climb")
+        else:
+            # Meteor fall upside-down 180 deg from top edge toward default position
+            self._pos_x = float(dpos.x())
+            self._pos_y = float(geom.top() - self.height())
+            self._vel_y = 90.0
+            self._landing_squash = 0.0
+            self.move(round(self._pos_x), round(self._pos_y))
+            self._set_state(CompanionState.FALL_FLAT)
+            self._set_motion("meteor_fall")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        now = time.monotonic()
+        elapsed = now - self._state_started_at
+
+        gaze_x, gaze_y = 0.0, 0.0
+        if self._state in (CompanionState.IDLE, CompanionState.SPEAKING):
+            cursor = QCursor.pos()
+            center = self.frameGeometry().center()
+            dx = cursor.x() - center.x()
+            dy = cursor.y() - center.y()
+            dist = math.hypot(dx, dy)
+            if dist > 8.0:
+                gaze_x = max(-2.8, min(2.8, (dx / max(120.0, dist)) * 3.0))
+                gaze_y = max(-2.0, min(2.0, (dy / max(120.0, dist)) * 2.2))
+
+        pose = build_pose_for_state(
+            state=self._state,
+            elapsed_sec=elapsed,
+            gaze_x=gaze_x,
+            gaze_y=gaze_y,
+            facing=self._facing,
+            peek_edge=self._peek_edge,
+            landing_squash=self._landing_squash,
+        )
+
+        painter = QPainter(self)
+        self._renderer.render(painter, pose, size=float(self.width()))

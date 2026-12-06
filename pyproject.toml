@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sylva"
+version = "0.1.0"
+description = "Windows background screen-aware AI assistant powered by Antigravity & Gemini"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "google-antigravity",
+    "google-genai>=1.0.0",
+    "pydantic>=2.7.0",
+    "python-dotenv>=1.0.0",
+    "mss>=9.0.0",
+    "pillow>=10.0.0",
+    "uiautomation>=2.0.20",
+    "windows-toasts>=1.2.0",
+    "pystray>=0.19.5",
+    "PyAutoGUI>=0.9.54",
+    "pywin32>=306",
+    "pyperclip>=1.8.2",
+    "pynput>=1.7.7",
+    "psutil>=6.0.0",
+    "PySide6-Essentials>=6.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]

@@ -1,0 +1,367 @@
+"""Tests for Visual Mode: config, Capsule Bot renderer, bubbles, physics, and app routing."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPainter
+from PySide6.QtWidgets import QApplication
+
+from sylva.app import SylvaApp
+from sylva.brain.base import AnalysisRequest, AnalysisResult
+from sylva.capture.screen import ScreenCaptureResult
+from sylva.capture.uia import WindowContextSnapshot
+from sylva.config import OperatingMode, VisualMode, load_config
+from sylva.ui.companion_bubbles import (
+    BUBBLE_BG_TOP,
+    BUBBLE_WELL_BG,
+    CompanionMicroBubble,
+    CompanionOutputBubble,
+    compute_anchored_pos,
+    compute_output_duration_ms,
+)
+from sylva.ui.detail_popup import show_detail_popup
+from sylva.ui.companion_renderer import CompanionRenderer, CompanionState, build_pose_for_state
+from sylva.ui.companion_widget import (
+    DesktopCompanionWidget,
+    ShakeDetector,
+    classify_throw,
+)
+from sylva.ui.settings_window import show_settings_window
+from sylva.ui.theme import SHADOW_MARGIN
+
+
+@pytest.fixture(scope="module")
+def qt_app() -> QApplication:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    return QApplication.instance() or QApplication([])
+
+
+def test_visual_mode_config_default_and_settings_switch(qt_app: QApplication, tmp_path: Path) -> None:
+    cfg = load_config(root_dir=tmp_path)
+    assert cfg.visual_mode == VisualMode.QUIET_TRAY
+
+    saved: list = []
+    win = show_settings_window(
+        config=cfg,
+        current_mode=OperatingMode.READ_ONLY,
+        autostart_enabled=False,
+        on_save=lambda new_cfg, _auto: saved.append(new_cfg),
+    )
+    idx = win.combo_visual_mode.findData(VisualMode.DESKTOP_COMPANION.value)
+    assert idx >= 0
+    win.combo_visual_mode.setCurrentIndex(idx)
+    win.save_btn.click()
+    qt_app.processEvents()
+
+    assert len(saved) == 1
+    assert saved[0].visual_mode == VisualMode.DESKTOP_COMPANION
+
+
+def test_companion_renderer_all_12_states_and_dynamic_crown_tint(qt_app: QApplication) -> None:
+    renderer = CompanionRenderer()
+    rendered_images: dict[CompanionState, QImage] = {}
+
+    for state in CompanionState:
+        img = QImage(96, 96, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(img)
+        pose = build_pose_for_state(state, elapsed_sec=0.35, gaze_x=1.5, facing=1)
+        renderer.render(painter, pose, size=96.0)
+        painter.end()
+        rendered_images[state] = img
+        # Center pixel inside visor should be opaque Midnight Navy (#20243D) or limb/body
+        assert img.pixelColor(48, 44).alpha() > 0
+
+    # Crown pixel (top of capsule at x=48, y=22) shifts subtly per mood without harsh saturation
+    idle_crown = rendered_images[CompanionState.IDLE].pixelColor(48, 23)
+    crying_crown = rendered_images[CompanionState.CRYING].pixelColor(48, 25)
+    dizzy_crown = rendered_images[CompanionState.DIZZY].pixelColor(48, 23)
+    assert idle_crown != crying_crown
+    assert idle_crown != dizzy_crown
+
+    climb_pose = build_pose_for_state(CompanionState.CLIMB_SAD, elapsed_sec=0.35)
+    assert climb_pose.eye_mode == "exhausted"
+    assert climb_pose.mouth_mode == "pant"
+    assert climb_pose.accent_mode == "sweat"
+
+
+def test_bubble_smart_anchoring_and_hover_protection(qt_app: QApplication) -> None:
+    screen = QRect(0, 0, 1280, 720)
+    bubble_size = QSize(260 + SHADOW_MARGIN * 2, 120 + SHADOW_MARGIN * 2)
+
+    # Normal bottom-right companion -> bubble above companion, clamped inside right edge
+    pos_normal = compute_anchored_pos(QRect(1160, 600, 96, 96), bubble_size, screen)
+    card_rect_normal = QRect(
+        pos_normal.x() + SHADOW_MARGIN,
+        pos_normal.y() + SHADOW_MARGIN,
+        260,
+        120,
+    )
+    assert screen.contains(card_rect_normal)
+    assert card_rect_normal.bottom() < 600
+
+    # Top edge companion -> bubble flips below companion
+    pos_top = compute_anchored_pos(QRect(500, 12, 96, 96), bubble_size, screen)
+    card_top_y = pos_top.y() + SHADOW_MARGIN
+    assert card_top_y >= 12 + 96
+
+    # Duration bounds
+    assert compute_output_duration_ms("") == 4000
+    assert 4000 <= compute_output_duration_ms("OK") <= 4500
+    assert compute_output_duration_ms("x" * 500) == 8000
+
+    # Hover pauses timer and leave resumes it
+    bubble = CompanionOutputBubble()
+    bubble.show_output(title="SYLVA", summary="Ringkas", anchor_rect=QRect(1000, 560, 96, 96), duration_ms=5000)
+    assert bubble._hide_timer.isActive() is True
+    bubble.enterEvent(None)
+    assert bubble.is_hovered() is True
+    assert bubble._hide_timer.isActive() is False
+    bubble.leaveEvent(None)
+    assert bubble.is_hovered() is False
+    assert bubble._hide_timer.isActive() is True
+    bubble.dismiss()
+    bubble.close()
+
+    # Micro-bubble shrinks both width and height cleanly when switching from long text to short text
+    micro = CompanionMicroBubble()
+    anchor = QRect(1000, 560, 56, 62)
+    micro.show_message("Tekan shortcut untuk analisis", anchor)
+    wide_w = micro.width()
+    wide_h = micro.height()
+    assert micro.label.height() >= 18
+    micro.show_message("Siap", anchor)
+    short_w = micro.width()
+    short_h = micro.height()
+    assert short_w < wide_w
+    assert short_h <= wide_h
+    micro.dismiss()
+    micro.close()
+
+    # DetailPopupWindow in Companion mode uses Lavender surface and anchors near companion
+    detail = show_detail_popup(
+        title="SYLVA: Detail",
+        mode=OperatingMode.READ_ONLY,
+        full_answer="Detail jawaban dalam mode companion",
+        companion_theme=True,
+        anchor_rect=anchor,
+    )
+    assert detail._companion_theme is True
+    assert detail.card._top_color.name().lower() == BUBBLE_BG_TOP.lower()
+    assert detail.well._bg_color.name().lower() == BUBBLE_WELL_BG.lower()
+    detail.close()
+
+
+def test_physics_throw_shake_tap_and_shortcut_override(qt_app: QApplication) -> None:
+    screen = QRect(0, 0, 1920, 1080)
+    size = QSize(96, 96)
+
+    assert classify_throw(-1200.0, 40.0, QPoint(500, 500), size, screen) == "left"
+    assert classify_throw(1200.0, -50.0, QPoint(500, 500), size, screen) == "right"
+    assert classify_throw(20.0, -1300.0, QPoint(500, 500), size, screen) == "up"
+    assert classify_throw(20.0, 1300.0, QPoint(500, 500), size, screen) == "down"
+    assert classify_throw(180.0, -120.0, QPoint(500, 500), size, screen) is None
+
+    # Shake detector escalates SURPRISED -> DIZZY -> CRYING
+    detector = ShakeDetector()
+    t = 10.0
+    state = CompanionState.SURPRISED
+    for i in range(18):
+        vx = 1100.0 if i % 2 == 0 else -1100.0
+        state = detector.feed(t + i * 0.14, vx, 120.0)
+    assert state == CompanionState.CRYING
+
+    # Tap without drag triggers TAP_REACT + micro bubble
+    widget = DesktopCompanionWidget()
+    press = QMouseEvent(
+        QMouseEvent.Type.MouseButtonPress,
+        QPoint(48, 48),
+        QPoint(48, 48),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    release = QMouseEvent(
+        QMouseEvent.Type.MouseButtonRelease,
+        QPoint(49, 48),
+        QPoint(49, 48),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    widget.mousePressEvent(press)
+    widget.mouseReleaseEvent(release)
+    assert widget._state == CompanionState.TAP_REACT
+    assert widget._micro_bubble.isVisible() is True
+
+    # Shortcut override cancels off-screen / return animation and snaps to default_pos
+    widget._motion_mode = "edge_peek"
+    widget._state = CompanionState.PEEK_ANNOYED
+    widget.move(0, 200)
+    widget.interrupt_for_shortcut()
+    assert widget._motion_mode == "idle"
+    assert widget._state == CompanionState.IDLE
+    assert widget.pos() == widget.default_pos()
+
+    # Lifting above ground and releasing gently triggers gravity_drop before walking home
+    dpos = widget.default_pos()
+    widget._pos_x = float(dpos.x() - 250)
+    widget._pos_y = float(max(20, dpos.y() - 320))
+    widget.move(round(widget._pos_x), round(widget._pos_y))
+    widget._begin_ground_or_drop(dpos)
+    assert widget._motion_mode == "gravity_drop"
+    for _ in range(220):
+        widget._on_tick()
+        if widget._motion_mode == "drop_land":
+            break
+    assert widget._motion_mode in ("drop_land", "idle")
+    assert abs(widget.y() - dpos.y()) <= 2
+
+    widget.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_app_visual_mode_routes_output_and_live_switches(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sylva.app.pyperclip.copy", lambda _txt: None)
+    monkeypatch.setattr("sylva.app.set_autostart_enabled", lambda enabled, _root: enabled)
+
+    class FakeBrain:
+        async def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+            return AnalysisResult(summary="Ringkas companion", full_answer="Detail penuh companion")
+
+    class FakeNotifier:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str]] = []
+
+        def notify_info(self, title: str, message: str, short_duration: bool = True) -> None:
+            self.calls.append(("info", title))
+
+        def notify_answer(self, title: str, summary: str, request_id: str, on_action) -> None:
+            self.calls.append(("answer", summary))
+
+        def notify_confirm_actions(self, title: str, summary: str, action_count: int, request_id: str, on_action) -> None:
+            self.calls.append(("confirm", summary))
+
+    cfg = load_config(root_dir=tmp_path)
+    cfg.visual_mode = VisualMode.DESKTOP_COMPANION
+    notifier = FakeNotifier()
+    app = SylvaApp(config=cfg, brain=FakeBrain(), notifier=notifier)
+    companion = app.sync_visual_mode_ui()
+    assert companion is not None
+
+    cap = ScreenCaptureResult(
+        png_bytes=b"\x89PNG\r\n\x1a\n",
+        monitor_left=0,
+        monitor_top=0,
+        monitor_width=1920,
+        monitor_height=1080,
+        image_width=1920,
+        image_height=1080,
+        scale_x=1.0,
+        scale_y=1.0,
+    )
+    uia = WindowContextSnapshot(hwnd=1, window_title="Editor", process_name="code.exe")
+
+    await app.process_trigger(user_prompt="cek layar", capture_fn=lambda: cap, uia_fn=lambda: uia)
+    app._drain_ui_queue()
+    qt_app.processEvents()
+
+    # Routed to Companion output bubble, NOT Windows Toast FakeNotifier
+    assert notifier.calls == []
+    assert companion._output_bubble.isVisible() is True
+    assert companion._output_bubble.summary_lbl.text() == "Ringkas companion"
+    assert companion.has_blocking_ui() is True
+
+    # Attach QuickChatWindow and verify Lavender companion theme + drag anchoring
+    chat = app._get_or_create_chat_window()
+    assert chat._companion_theme is True
+    companion.attach_quick_chat(chat)
+    chat.show()
+    companion.move(300, 400)
+    companion.reposition_anchored_windows()
+    assert chat._anchor_rect == companion.visual_anchor_rect()
+
+    # Live switch back to Quiet Tray tears down companion, restores dark QuickChat theme, and uses Toast notifier
+    quiet_cfg = cfg.model_copy(deep=True)
+    quiet_cfg.visual_mode = VisualMode.QUIET_TRAY
+    app.apply_settings(quiet_cfg, autostart_enabled=False)
+    app._drain_ui_queue()
+    qt_app.processEvents()
+
+    assert app._companion is None
+    assert chat._companion_theme is False
+    assert notifier.calls[-1][0] == "info"
+    chat.close()
+
+
+def test_desktop_companion_cross_thread_quit_exits_qt_cleanly(
+    qt_app: QApplication, tmp_path: Path
+) -> None:
+    import threading
+    from PySide6.QtCore import QObject, QTimer, Qt, Signal
+
+    class FakeBrain:
+        async def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+            return AnalysisResult(summary="ok", full_answer="ok")
+
+    cfg = load_config(root_dir=tmp_path)
+    cfg.visual_mode = VisualMode.DESKTOP_COMPANION
+    app = SylvaApp(config=cfg, brain=FakeBrain())
+    app._qt_app = qt_app
+    app._running = True
+
+    class _Bridge(QObject):
+        requested = Signal()
+
+    bridge = _Bridge()
+    bridge.requested.connect(app._shutdown_qt_ui, Qt.ConnectionType.QueuedConnection)
+    app._qt_shutdown_bridge = bridge
+
+    ui_timer = QTimer()
+    ui_timer.timeout.connect(app._drain_ui_queue)
+    ui_timer.start(40)
+    app._ui_timer = ui_timer
+
+    companion = app.sync_visual_mode_ui()
+    assert companion is not None
+    companion._micro_bubble.show_message("Siap", companion.visual_anchor_rect(), duration_ms=5000)
+
+    destroyed_flag = False
+
+    def _on_destroyed() -> None:
+        nonlocal destroyed_flag
+        destroyed_flag = True
+
+    companion.destroyed.connect(_on_destroyed)
+
+    fallback_hit = False
+
+    def _fallback_quit() -> None:
+        nonlocal fallback_hit
+        fallback_hit = True
+        qt_app.quit()
+
+    # Simulate clicking Quit from pystray's non-Qt background thread
+    bg = threading.Thread(target=app.shutdown, daemon=True)
+    QTimer.singleShot(80, bg.start)
+    # Safety fallback in case quit fails so pytest never hangs forever
+    fallback_timer = QTimer()
+    fallback_timer.setSingleShot(True)
+    fallback_timer.timeout.connect(_fallback_quit)
+    fallback_timer.start(2500)
+
+    qt_app.exec()
+    fallback_timer.stop()
+    bg.join(timeout=1.5)
+
+    assert fallback_hit is False
+    assert app._running is False
+    assert app._companion is None
+    assert destroyed_flag is True

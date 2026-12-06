@@ -1,0 +1,52 @@
+{
+  "app_display_name": "SYLVA",
+  "default_mode": "read_only",
+  "visual_mode": "desktop_companion",
+  "ai_provider": "agy_cli",
+  "model": "gemini-4-hydrogen-low",
+  "fallback_model": "gemini-2.5-flash",
+  "enable_fallback": false,
+  "agy_path": "",
+  "agy_effort": "",
+  "agy_reuse_session": false,
+  "agy_timeout_seconds": 120,
+  "concise_direct_answer": true,
+  "hotkeys": {
+    "analyze": "Ctrl+Shift+Space",
+    "cycle_mode": "Ctrl+Alt+M",
+    "quick_prompt": "Ctrl+Alt+P",
+    "quick_chat": "Ctrl+Alt+D",
+    "emergency_stop": "Ctrl+Alt+X",
+    "open_settings": "Ctrl+Alt+S"
+  },
+  "capture": {
+    "max_image_width": 1280,
+    "max_saved_captures": 5,
+    "uia_max_depth": 5,
+    "uia_max_elements": 60,
+    "uia_timeout_ms": 300,
+    "skip_uia_in_read_only": true
+  },
+  "memory": {
+    "max_turns": 5,
+    "ttl_seconds": 600,
+    "reset_on_app_switch": false
+  },
+  "safety": {
+    "max_actions_per_trigger": 8,
+    "step_delay_seconds": 0.15,
+    "require_confirm_high_risk": true
+  },
+  "notifications": {
+    "aumid": "SYLVA.Agent",
+    "auto_copy_full_answer": true,
+    "toast_summary_max_chars": 180,
+    "show_analyzing_toast": true
+  },
+  "quick_chat": {
+    "enabled": true,
+    "include_screen_by_default": false,
+    "stream_responses": true,
+    "max_history_turns": 30
+  }
+}

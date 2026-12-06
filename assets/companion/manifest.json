@@ -1,0 +1,191 @@
+{
+  "character": "SYLVA",
+  "frame_size": [
+    96,
+    120
+  ],
+  "anchor": [
+    48,
+    116
+  ],
+  "states": {
+    "idle": {
+      "frames": [
+        "states/idle/frame_0.png",
+        "states/idle/frame_1.png",
+        "states/idle/frame_2.png"
+      ],
+      "durations_ms": [
+        1400,
+        150,
+        700
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Calm idle + blink + subtle cursor glance"
+    },
+    "tap_react": {
+      "frames": [
+        "states/tap_react/frame_0.png",
+        "states/tap_react/frame_1.png"
+      ],
+      "durations_ms": [
+        200,
+        480
+      ],
+      "loop": false,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Cozy head-pat happy reaction when clicked"
+    },
+    "thinking": {
+      "frames": [
+        "states/thinking/frame_0.png",
+        "states/thinking/frame_1.png"
+      ],
+      "durations_ms": [
+        650,
+        650
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Natural thinking pose with hand on chin"
+    },
+    "speaking": {
+      "frames": [
+        "states/speaking/frame_0.png",
+        "states/speaking/frame_1.png"
+      ],
+      "durations_ms": [
+        240,
+        240
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Polite explaining gesture + talking mouth"
+    },
+    "surprised": {
+      "frames": [
+        "states/surprised/frame_0.png",
+        "states/surprised/frame_1.png"
+      ],
+      "durations_ms": [
+        200,
+        260
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Startled W-arm jump pose when dragged or spawning"
+    },
+    "dizzy": {
+      "frames": [
+        "states/dizzy/frame_0.png",
+        "states/dizzy/frame_1.png"
+      ],
+      "durations_ms": [
+        240,
+        240
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Dizzy spiral eyes + orbiting stars"
+    },
+    "crying": {
+      "frames": [
+        "states/crying/frame_0.png",
+        "states/crying/frame_1.png"
+      ],
+      "durations_ms": [
+        240,
+        240
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Sobbing pose with bent arms & tear streams"
+    },
+    "peek_annoyed": {
+      "frames": [
+        "states/peek_annoyed/frame_0.png",
+        "states/peek_annoyed/frame_1.png"
+      ],
+      "durations_ms": [
+        550,
+        550
+      ],
+      "loop": true,
+      "mirrorable": true,
+      "rotate_180_on_fall": false,
+      "note": "Shimeji edge peek leaning from right border (mirrorable L/R)"
+    },
+    "climb_sad": {
+      "frames": [
+        "states/climb_sad/frame_0.png",
+        "states/climb_sad/frame_1.png"
+      ],
+      "durations_ms": [
+        260,
+        260
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": false,
+      "note": "Climbing upward pose with bent knees & sad teary face"
+    },
+    "fall_flat": {
+      "frames": [
+        "states/fall_flat/frame_0.png",
+        "states/fall_flat/frame_1.png"
+      ],
+      "durations_ms": [
+        180,
+        180
+      ],
+      "loop": true,
+      "mirrorable": false,
+      "rotate_180_on_fall": true,
+      "note": "Deadpan falling pose (upright sprite; code rotates 180 deg)"
+    },
+    "walk_calm": {
+      "frames": [
+        "states/walk_calm/frame_0.png",
+        "states/walk_calm/frame_1.png",
+        "states/walk_calm/frame_2.png",
+        "states/walk_calm/frame_3.png"
+      ],
+      "durations_ms": [
+        160,
+        140,
+        160,
+        140
+      ],
+      "loop": true,
+      "mirrorable": true,
+      "rotate_180_on_fall": false,
+      "note": "3/4 side walk cycle facing right (mirror L/R)"
+    },
+    "walk_annoyed": {
+      "frames": [
+        "states/walk_annoyed/frame_0.png",
+        "states/walk_annoyed/frame_1.png",
+        "states/walk_annoyed/frame_2.png",
+        "states/walk_annoyed/frame_3.png"
+      ],
+      "durations_ms": [
+        130,
+        110,
+        130,
+        110
+      ],
+      "loop": true,
+      "mirrorable": true,
+      "rotate_180_on_fall": false,
+      "note": "Grumpy 3/4 side walk cycle facing right (mirror L/R)"
+    }
+  }
+}

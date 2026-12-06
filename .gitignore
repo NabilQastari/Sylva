@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/captures/*
+data/logs/*
+data/memory/*
+!data/captures/.gitkeep
+!data/logs/.gitkeep
+!data/memory/.gitkeep
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+tools/stockfish/
+misc/
