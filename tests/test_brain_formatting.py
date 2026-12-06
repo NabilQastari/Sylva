@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from sylva.brain.base import (
+    build_quick_chat_system_prompt,
     build_system_instructions,
     clean_plain_text,
     parse_analysis_result,
@@ -58,3 +59,24 @@ def test_build_system_instructions_includes_concise_and_no_markdown_rules() -> N
     prompt_normal = build_system_instructions(OperatingMode.READ_ONLY, 8, concise_direct_answer=False)
     assert "TO-THE-POINT MODE IS ON" not in prompt_normal
     assert "NEVER use Markdown formatting symbols" in prompt_normal
+
+
+def test_prompts_include_complete_sylva_and_asmir_identity_without_family_members() -> None:
+    system_prompt = build_system_instructions(OperatingMode.READ_ONLY, 8)
+    chat_prompt = build_quick_chat_system_prompt()
+
+    for prompt in (system_prompt, chat_prompt):
+        assert "S.Y.L.V.A." in prompt
+        assert "SYLVA" in prompt
+        assert "Swift Yet Lightweight Visual Assistant" in prompt
+        assert "Female" in prompt
+        assert "Professional Quick-Response Assistant" in prompt
+        assert "Quick Help Analyst" in prompt
+        assert "JarvisAnukanDulu" in prompt
+        assert "Adaptive System for Management, Intelligence, and Response" in prompt
+        assert "A.S.M.I.R Proto" in prompt
+        assert "Local-first" in prompt
+        assert "Privacy-first" in prompt
+        assert "AMIE" not in prompt
+        assert "FAUZIH" not in prompt
+        assert "F.A.U.Z.I.H" not in prompt
