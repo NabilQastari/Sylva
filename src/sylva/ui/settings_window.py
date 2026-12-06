@@ -8,8 +8,10 @@ from typing import Any, Callable
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -24,16 +26,34 @@ from sylva.brain.agy_adapter import (
 )
 from sylva.config import AppConfig, OperatingMode, VisualMode
 from sylva.system.hotkeys import parse_hotkey
+from sylva.ui.companion_bubbles import (
+    BUBBLE_BG_BOTTOM,
+    BUBBLE_BG_TOP,
+    BUBBLE_CTA_BG,
+    BUBBLE_KEYCAP,
+    BUBBLE_RAISED,
+    BUBBLE_RAISED_HOVER,
+    BUBBLE_RAISED_PRESSED,
+    BUBBLE_TEXT_MUTED,
+    BUBBLE_TEXT_PRIMARY,
+    BUBBLE_TEXT_SECONDARY,
+    BUBBLE_WELL_BG,
+    style_lavender_button,
+)
 from sylva.ui.theme import (
     BG_KEYCAP,
+    BG_PANEL,
     BG_RAISED,
     BG_RAISED_HOVER,
     BG_RAISED_PRESSED,
+    BG_WELL,
     SHADOW_MARGIN,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    BorderlessAccordion,
     BorderlessCard,
+    BorderlessIntInput,
     BorderlessToggle,
     InnerShadowWell,
     ModeDot,
@@ -100,8 +120,13 @@ class _QuotaBar(QWidget):
         super().__init__(parent)
         self._fraction = max(0.0, min(1.0, float(remaining_fraction)))
         self._fill = QColor(_quota_fill_hex(remaining_pct))
+        self._track = QColor(BG_KEYCAP)
         self.setFixedHeight(7)
         self.setMinimumWidth(80)
+
+    def set_track_color(self, hex_color: str) -> None:
+        self._track = QColor(hex_color)
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -112,7 +137,7 @@ class _QuotaBar(QWidget):
         h = float(self.height())
         r = h / 2.0
 
-        painter.setBrush(QColor(BG_KEYCAP))
+        painter.setBrush(self._track)
         painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
 
         if self._fraction > 0.0 and w > 0.0:
@@ -143,6 +168,15 @@ class SettingsWindow(QWidget):
         self._quota_pending: dict[str, Any] | None = None
         self._last_quota_snapshot: QuotaSnapshot | None = None
         self._quota_active_pills: list[tuple[str, QLabel]] = []
+        self._companion_theme = False
+        self._section_labels: list[QLabel] = []
+        self._row_title_labels: list[QLabel] = []
+        self._row_sub_labels: list[QLabel] = []
+        self._input_wells: list[InnerShadowWell] = []
+        self._quota_group_labels: list[QLabel] = []
+        self._quota_bucket_labels: list[QLabel] = []
+        self._quota_pct_labels: list[tuple[int, QLabel]] = []
+        self._quota_reset_labels: list[QLabel] = []
 
         self._quota_timer = QTimer(self)
         self._quota_timer.setInterval(80)
@@ -160,6 +194,7 @@ class SettingsWindow(QWidget):
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
 
         card = BorderlessCard(radius=16, parent=self)
+        self._card = card
         attach_soft_drop_shadow(card)
         outer.addWidget(card)
 
@@ -172,19 +207,21 @@ class SettingsWindow(QWidget):
         header.setSpacing(8)
         header.addWidget(ModeDot(current_mode))
 
-        title_lbl = QLabel(f"{config.app_display_name}: Settings")
-        title_lbl.setStyleSheet(
+        self._title_lbl = QLabel(f"{config.app_display_name}: Settings")
+        self._title_lbl.setStyleSheet(
             f"color: {TEXT_PRIMARY}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; "
             "font-size: 14px; font-weight: 600;"
         )
-        header.addWidget(title_lbl)
+        header.addWidget(self._title_lbl)
         header.addStretch(1)
-        header.addWidget(make_keycap("Esc"))
+        self._esc_cap = make_keycap("Esc")
+        header.addWidget(self._esc_cap)
         root_layout.addLayout(header)
 
         # Scrollable body (borderless)
-        scroll = QScrollArea(card)
+        self._scroll = QScrollArea(card)
+        scroll = self._scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setStyleSheet(
@@ -207,6 +244,7 @@ class SettingsWindow(QWidget):
         quota_hdr = QHBoxLayout()
         quota_hdr.setSpacing(8)
         quota_title_lbl = QLabel("Kuota Token Akun")
+        self._section_labels.append(quota_title_lbl)
         quota_title_lbl.setStyleSheet(
             f"color: {TEXT_SECONDARY}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
@@ -264,12 +302,13 @@ class SettingsWindow(QWidget):
         # --- Group 0: Visual Mode ---
         g0 = self._section("Visual Mode")
         self.combo_visual_mode = make_borderless_combo(VISUAL_MODE_CHOICES, config.visual_mode.value)
+        self.combo_visual_mode.currentIndexChanged.connect(self._on_visual_mode_changed)
         self.toggle_companion_idle_play = BorderlessToggle(config.companion.idle_play_enabled)
         self.toggle_companion_sleep = BorderlessToggle(config.companion.sleep_enabled)
         g0.addLayout(self._row(
             "Tampilan antarmuka",
             "Quiet Tray berjalan di System Tray, Desktop Companion menampilkan karakter interaktif",
-            wrap_in_inner_well(self.combo_visual_mode, 220),
+            self._wrap_well(self.combo_visual_mode, 220),
         ))
         g0.addLayout(self._row(
             "Inisiatif bermain saat idle",
@@ -314,9 +353,9 @@ class SettingsWindow(QWidget):
         self.toggle_skip_uia = BorderlessToggle(config.capture.skip_uia_in_read_only)
         self.toggle_reuse_session = BorderlessToggle(config.agy_reuse_session)
 
-        g2.addLayout(self._row("Model default", "Model aktif yang dipakai oleh agy", wrap_in_inner_well(self.combo_model, 220)))
-        g2.addLayout(self._row("Mode saat mulai", "Mode awal saat aplikasi dijalankan", wrap_in_inner_well(self.combo_mode, 220)))
-        g2.addLayout(self._row("Lebar maksimal screenshot", "Resolusi kecil mempercepat analisis", wrap_in_inner_well(self.combo_width, 220)))
+        g2.addLayout(self._row("Model default", "Model aktif yang dipakai oleh agy", self._wrap_well(self.combo_model, 220)))
+        g2.addLayout(self._row("Mode saat mulai", "Mode awal saat aplikasi dijalankan", self._wrap_well(self.combo_mode, 220)))
+        g2.addLayout(self._row("Lebar maksimal screenshot", "Resolusi kecil mempercepat analisis", self._wrap_well(self.combo_width, 220)))
         g2.addLayout(self._row(
             "Lewati UIA di mode Read-Only",
             "Lebih cepat saat hanya membaca isi layar tanpa klik otomatis",
@@ -343,12 +382,12 @@ class SettingsWindow(QWidget):
         g3.addLayout(self._row(
             "Batas aksi per trigger",
             "Jumlah langkah maksimal dalam satu kali eksekusi otomatis",
-            wrap_in_inner_well(self.spin_max_actions, 72),
+            self._wrap_well(self.spin_max_actions, 72),
         ))
         g3.addLayout(self._row(
             "Batas file capture tersimpan",
             "File screenshot lama di data/captures otomatis dihapus",
-            wrap_in_inner_well(self.spin_max_captures, 72),
+            self._wrap_well(self.spin_max_captures, 72),
         ))
         body_layout.addLayout(g3)
 
@@ -368,12 +407,12 @@ class SettingsWindow(QWidget):
         self.hk_emergency_stop = make_borderless_line_edit(config.hotkeys.emergency_stop, mono=True)
         self.hk_open_settings = make_borderless_line_edit(config.hotkeys.open_settings, mono=True)
 
-        g4.addLayout(self._row("Shortcut analisis layar", "", wrap_in_inner_well(self.hk_analyze, 180)))
-        g4.addLayout(self._row("Shortcut ganti mode", "", wrap_in_inner_well(self.hk_cycle_mode, 180)))
-        g4.addLayout(self._row("Shortcut quick prompt", "", wrap_in_inner_well(self.hk_quick_prompt, 180)))
-        g4.addLayout(self._row("Shortcut quick chat (diskusi)", "", wrap_in_inner_well(self.hk_quick_chat, 180)))
-        g4.addLayout(self._row("Shortcut emergency stop", "", wrap_in_inner_well(self.hk_emergency_stop, 180)))
-        g4.addLayout(self._row("Shortcut buka settings", "", wrap_in_inner_well(self.hk_open_settings, 180)))
+        g4.addLayout(self._row("Shortcut analisis layar", "", self._wrap_well(self.hk_analyze, 180)))
+        g4.addLayout(self._row("Shortcut ganti mode", "", self._wrap_well(self.hk_cycle_mode, 180)))
+        g4.addLayout(self._row("Shortcut quick prompt", "", self._wrap_well(self.hk_quick_prompt, 180)))
+        g4.addLayout(self._row("Shortcut quick chat (diskusi)", "", self._wrap_well(self.hk_quick_chat, 180)))
+        g4.addLayout(self._row("Shortcut emergency stop", "", self._wrap_well(self.hk_emergency_stop, 180)))
+        g4.addLayout(self._row("Shortcut buka settings", "", self._wrap_well(self.hk_open_settings, 180)))
         body_layout.addLayout(g4)
 
         body_layout.addStretch(1)
@@ -395,10 +434,10 @@ class SettingsWindow(QWidget):
         footer.setSpacing(8)
         footer.addStretch(1)
 
-        cancel_btn = style_button(QPushButton("Batal", card), primary=False)
-        cancel_btn.setStyleSheet(cancel_btn.styleSheet().replace(TEXT_PRIMARY, TEXT_SECONDARY))
-        cancel_btn.clicked.connect(self.close)
-        footer.addWidget(cancel_btn)
+        self._cancel_btn = style_button(QPushButton("Batal", card), primary=False)
+        self._cancel_btn.setStyleSheet(self._cancel_btn.styleSheet().replace(TEXT_PRIMARY, TEXT_SECONDARY))
+        self._cancel_btn.clicked.connect(self.close)
+        footer.addWidget(self._cancel_btn)
 
         self.save_btn = style_button(QPushButton("Simpan", card), primary=True)
         self.save_btn.clicked.connect(self._save)
@@ -416,19 +455,188 @@ class SettingsWindow(QWidget):
             y = geom.y() + max(16, (geom.height() - self.height()) // 2)
             self.move(x, y)
 
+        self.apply_visual_mode_theme(config.visual_mode == VisualMode.DESKTOP_COMPANION)
+
         if auto_load_quota:
             self.refresh_quota()
 
-    @staticmethod
-    def _section(title: str) -> QVBoxLayout:
+    def _wrap_well(self, widget: QWidget, width: int | None = None) -> InnerShadowWell:
+        well = wrap_in_inner_well(widget, width)
+        self._input_wells.append(well)
+        return well
+
+    def _on_visual_mode_changed(self) -> None:
+        self.apply_visual_mode_theme(
+            str(self.combo_visual_mode.currentData() or "") == VisualMode.DESKTOP_COMPANION.value
+        )
+
+    def apply_visual_mode_theme(self, companion_theme: bool) -> None:
+        """Apply Quiet Tray Graphite or Desktop Companion Lavender palette to Settings."""
+        self._companion_theme = bool(companion_theme)
+        c = self._companion_theme
+
+        if c:
+            self._card.set_surface_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
+            fg_primary, fg_secondary, fg_muted = BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY, BUBBLE_TEXT_MUTED
+            handle_bg = BUBBLE_RAISED_HOVER
+            keycap_bg = BUBBLE_KEYCAP
+            quota_well_bg, q_top, q_left = BUBBLE_WELL_BG, 28, 14
+            input_well_bg, i_top, i_left = "#FFFFFF", 16, 8
+            btn_bg, btn_hover, btn_pressed = BUBBLE_RAISED, BUBBLE_RAISED_HOVER, BUBBLE_RAISED_PRESSED
+            sel_bg = "#B9A7D0"
+            combo_view_bg, combo_sel_bg = "#FFFFFF", BUBBLE_RAISED
+            track_hex = BUBBLE_RAISED_HOVER
+            pill_bg, pill_fg = "#DCD3EE", BUBBLE_CTA_BG
+        else:
+            self._card.set_surface_colors("#1c1c20", BG_PANEL)
+            fg_primary, fg_secondary, fg_muted = TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED
+            handle_bg = BG_RAISED_HOVER
+            keycap_bg = BG_KEYCAP
+            quota_well_bg, q_top, q_left = BG_WELL, 68, 34
+            input_well_bg, i_top, i_left = BG_WELL, 68, 34
+            btn_bg, btn_hover, btn_pressed = BG_RAISED, BG_RAISED_HOVER, BG_RAISED_PRESSED
+            sel_bg = "#365785"
+            combo_view_bg, combo_sel_bg = BG_RAISED, BG_RAISED_HOVER
+            track_hex = BG_KEYCAP
+            pill_bg, pill_fg = "#1e2a36", "#5ca8e6"
+
+        self._title_lbl.setStyleSheet(
+            f"color: {fg_primary}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; "
+            "font-size: 14px; font-weight: 600;"
+        )
+        self._esc_cap.setStyleSheet(
+            f"background-color: {keycap_bg}; color: {fg_secondary}; "
+            "border: none; border-radius: 5px; padding: 2px 7px; "
+            "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px;"
+        )
+        self._scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; } "
+            "QScrollArea > QWidget > QWidget { background: transparent; border: none; } "
+            "QScrollBar:vertical { background: transparent; width: 6px; border: none; } "
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; border: none; } "
+            f"QScrollBar::handle:vertical {{ background: {handle_bg}; border-radius: 3px; min-height: 24px; }} "
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        )
+
+        self.quota_well.set_well_colors(quota_well_bg, top_alpha=q_top, left_alpha=q_left)
+        self.quota_status_lbl.setStyleSheet(
+            f"color: {fg_muted}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
+        )
+        self.quota_message_lbl.setStyleSheet(
+            f"color: {fg_muted}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px;"
+        )
+        self.quota_refresh_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {btn_bg}; color: {fg_secondary}; "
+            "border: none; border-radius: 6px; padding: 0 9px; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500; }}"
+            f"QPushButton:hover {{ background-color: {btn_hover}; color: {fg_primary}; }}"
+            f"QPushButton:pressed {{ background-color: {btn_pressed}; }}"
+            f"QPushButton:disabled {{ color: {fg_muted}; }}"
+        )
+
+        for lbl in self._section_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_secondary}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+                "font-size: 12px; font-weight: 600;"
+            )
+        for lbl in self._row_title_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_primary}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px;"
+            )
+        for lbl in self._row_sub_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_muted}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
+            )
+        for well in self._input_wells:
+            well.set_well_colors(input_well_bg, top_alpha=i_top, left_alpha=i_left)
+
+        for combo in self.findChildren(QComboBox):
+            combo.setStyleSheet(
+                f"QComboBox {{ background: transparent; color: {fg_primary}; border: none; padding: 1px 4px; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; }}"
+                "QComboBox::drop-down { border: none; width: 18px; }"
+                f"QComboBox QAbstractItemView {{ background-color: {combo_view_bg}; color: {fg_primary}; "
+                f"border: none; selection-background-color: {combo_sel_bg}; padding: 4px; outline: 0; }}"
+            )
+        for edit in self.findChildren(QLineEdit):
+            if isinstance(edit, BorderlessIntInput):
+                edit.setStyleSheet(
+                    f"QLineEdit {{ background: transparent; color: {fg_primary}; border: none; padding: 0; "
+                    f"selection-background-color: {sel_bg}; "
+                    "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 12px; }}"
+                )
+            else:
+                edit.setStyleSheet(
+                    f"QLineEdit {{ background: transparent; color: {fg_primary}; border: none; "
+                    f"selection-background-color: {sel_bg}; "
+                    "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 12px; }}"
+                )
+        for toggle in self.findChildren(BorderlessToggle):
+            toggle.set_companion_theme(c)
+        for acc in self.findChildren(BorderlessAccordion):
+            acc.set_companion_theme(c)
+
+        for bar in self.quota_groups_host.findChildren(_QuotaBar):
+            bar.set_track_color(track_hex)
+        for lbl in self._quota_group_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_primary}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+                "font-size: 12px; font-weight: 600;"
+            )
+        for _gname, pill in self._quota_active_pills:
+            pill.setStyleSheet(
+                f"background-color: {pill_bg}; color: {pill_fg}; "
+                "border: none; border-radius: 5px; padding: 1px 7px; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+                "font-size: 10px; font-weight: 600;"
+            )
+        for lbl in self._quota_bucket_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_secondary}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
+            )
+        for pct, lbl in self._quota_pct_labels:
+            pct_color = "#e5484d" if pct < 20 else fg_primary
+            lbl.setStyleSheet(
+                f"color: {pct_color}; border: none; background: transparent; "
+                "font-family: 'Cascadia Mono', 'Consolas', monospace; "
+                "font-size: 11px; font-weight: 600;"
+            )
+        for lbl in self._quota_reset_labels:
+            lbl.setStyleSheet(
+                f"color: {fg_muted}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 10px;"
+            )
+
+        if c:
+            style_lavender_button(self._cancel_btn, primary=False, height=32, radius=8)
+            self._cancel_btn.setStyleSheet(
+                self._cancel_btn.styleSheet().replace(BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY)
+            )
+            style_lavender_button(self.save_btn, primary=True, height=32, radius=8)
+        else:
+            style_button(self._cancel_btn, primary=False)
+            self._cancel_btn.setStyleSheet(self._cancel_btn.styleSheet().replace(TEXT_PRIMARY, TEXT_SECONDARY))
+            style_button(self.save_btn, primary=True)
+
+    def _section(self, title: str) -> QVBoxLayout:
         layout = QVBoxLayout()
         layout.setSpacing(10)
         lbl = QLabel(title)
+        fg = BUBBLE_TEXT_SECONDARY if self._companion_theme else TEXT_SECONDARY
         lbl.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; border: none; background: transparent; "
+            f"color: {fg}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
             "font-size: 12px; font-weight: 600;"
         )
+        self._section_labels.append(lbl)
         layout.addWidget(lbl)
         return layout
 
@@ -446,27 +654,31 @@ class SettingsWindow(QWidget):
         layout.addWidget(lbl)
         return layout
 
-    @staticmethod
-    def _row(title: str, subtitle: str, control: QWidget) -> QHBoxLayout:
+    def _row(self, title: str, subtitle: str, control: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(12)
+
+        fg_title = BUBBLE_TEXT_PRIMARY if self._companion_theme else TEXT_PRIMARY
+        fg_sub = BUBBLE_TEXT_MUTED if self._companion_theme else TEXT_MUTED
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
         title_lbl = QLabel(title)
         title_lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; border: none; background: transparent; "
+            f"color: {fg_title}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px;"
         )
+        self._row_title_labels.append(title_lbl)
         text_col.addWidget(title_lbl)
 
         if subtitle:
             sub_lbl = QLabel(subtitle)
             sub_lbl.setWordWrap(True)
             sub_lbl.setStyleSheet(
-                f"color: {TEXT_MUTED}; border: none; background: transparent; "
+                f"color: {fg_sub}; border: none; background: transparent; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
             )
+            self._row_sub_labels.append(sub_lbl)
             text_col.addWidget(sub_lbl)
 
         row.addLayout(text_col, stretch=1)
@@ -614,6 +826,13 @@ class SettingsWindow(QWidget):
         self.quota_message_lbl.setVisible(False)
         self._clear_quota_groups()
 
+        fg_primary = BUBBLE_TEXT_PRIMARY if self._companion_theme else TEXT_PRIMARY
+        fg_secondary = BUBBLE_TEXT_SECONDARY if self._companion_theme else TEXT_SECONDARY
+        fg_muted = BUBBLE_TEXT_MUTED if self._companion_theme else TEXT_MUTED
+        pill_bg = "#DCD3EE" if self._companion_theme else "#1e2a36"
+        pill_fg = BUBBLE_CTA_BG if self._companion_theme else "#5ca8e6"
+        track_hex = BUBBLE_RAISED_HOVER if self._companion_theme else BG_KEYCAP
+
         for group in snapshot.groups:
             grp_widget = QWidget(self.quota_groups_host)
             grp_widget.setStyleSheet("background: transparent; border: none;")
@@ -625,15 +844,16 @@ class SettingsWindow(QWidget):
             hdr_row.setSpacing(8)
             grp_lbl = QLabel(group.name, grp_widget)
             grp_lbl.setStyleSheet(
-                f"color: {TEXT_PRIMARY}; border: none; background: transparent; "
+                f"color: {fg_primary}; border: none; background: transparent; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
                 "font-size: 12px; font-weight: 600;"
             )
+            self._quota_group_labels.append(grp_lbl)
             hdr_row.addWidget(grp_lbl)
 
             active_pill = QLabel("Model aktif", grp_widget)
             active_pill.setStyleSheet(
-                "background-color: #1e2a36; color: #5ca8e6; "
+                f"background-color: {pill_bg}; color: {pill_fg}; "
                 "border: none; border-radius: 5px; padding: 1px 7px; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
                 "font-size: 10px; font-weight: 600;"
@@ -650,15 +870,17 @@ class SettingsWindow(QWidget):
                 b_lbl = QLabel(bucket.label, grp_widget)
                 b_lbl.setFixedWidth(64)
                 b_lbl.setStyleSheet(
-                    f"color: {TEXT_SECONDARY}; border: none; background: transparent; "
+                    f"color: {fg_secondary}; border: none; background: transparent; "
                     "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
                 )
+                self._quota_bucket_labels.append(b_lbl)
                 b_row.addWidget(b_lbl)
 
                 bar = _QuotaBar(bucket.remaining_fraction, bucket.remaining_pct, grp_widget)
+                bar.set_track_color(track_hex)
                 b_row.addWidget(bar, stretch=1)
 
-                pct_color = "#e5484d" if bucket.remaining_pct < 20 else TEXT_PRIMARY
+                pct_color = "#e5484d" if bucket.remaining_pct < 20 else fg_primary
                 pct_lbl = QLabel(f"{bucket.remaining_pct}%", grp_widget)
                 pct_lbl.setFixedWidth(36)
                 pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -667,15 +889,17 @@ class SettingsWindow(QWidget):
                     "font-family: 'Cascadia Mono', 'Consolas', monospace; "
                     "font-size: 11px; font-weight: 600;"
                 )
+                self._quota_pct_labels.append((bucket.remaining_pct, pct_lbl))
                 b_row.addWidget(pct_lbl)
 
                 reset_lbl = QLabel(bucket.reset_summary, grp_widget)
                 reset_lbl.setFixedWidth(114)
                 reset_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 reset_lbl.setStyleSheet(
-                    f"color: {TEXT_MUTED}; border: none; background: transparent; "
+                    f"color: {fg_muted}; border: none; background: transparent; "
                     "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 10px;"
                 )
+                self._quota_reset_labels.append(reset_lbl)
                 b_row.addWidget(reset_lbl)
 
                 grp_layout.addLayout(b_row)
@@ -687,6 +911,10 @@ class SettingsWindow(QWidget):
 
     def _clear_quota_groups(self) -> None:
         self._quota_active_pills.clear()
+        self._quota_group_labels.clear()
+        self._quota_bucket_labels.clear()
+        self._quota_pct_labels.clear()
+        self._quota_reset_labels.clear()
         while self._quota_groups_layout.count():
             item = self._quota_groups_layout.takeAt(0)
             widget = item.widget()
@@ -723,6 +951,7 @@ def show_settings_window(
     """Open or focus the borderless Settings window on the Qt UI thread."""
     if _ACTIVE_SETTINGS:
         existing = _ACTIVE_SETTINGS[-1]
+        existing.apply_visual_mode_theme(config.visual_mode == VisualMode.DESKTOP_COMPANION)
         if quota_fetcher is not None:
             existing._quota_fetcher = quota_fetcher
         if auto_load_quota:

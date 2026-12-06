@@ -252,9 +252,16 @@ class BorderlessToggle(QWidget):
     def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._checked = bool(checked)
+        self._companion_theme = False
         self.setFixedSize(42, 22)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def set_companion_theme(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if self._companion_theme != enabled:
+            self._companion_theme = enabled
+            self.update()
 
     def isChecked(self) -> bool:
         return self._checked
@@ -288,17 +295,20 @@ class BorderlessToggle(QWidget):
         painter.setClipPath(track_path)
 
         if self._checked:
-            painter.fillPath(track_path, QColor("#5ca8e6"))
-            thumb_color = QColor("#0f1115")
+            active_track = QColor("#20243D") if self._companion_theme else QColor("#5ca8e6")
+            thumb_color = QColor("#F5F3FA") if self._companion_theme else QColor("#0f1115")
+            painter.fillPath(track_path, active_track)
             thumb_x = float(self.width() - 19)
         else:
-            painter.fillPath(track_path, QColor(BG_WELL))
+            off_bg = QColor("#E4DFF0") if self._companion_theme else QColor(BG_WELL)
+            shadow_alpha = 28 if self._companion_theme else 72
+            painter.fillPath(track_path, off_bg)
             # Subtle top inner shadow inside inactive track
             grad = QLinearGradient(0, 0, 0, 6)
-            grad.setColorAt(0.0, QColor(0, 0, 0, 72))
+            grad.setColorAt(0.0, QColor(0, 0, 0, shadow_alpha))
             grad.setColorAt(1.0, QColor(0, 0, 0, 0))
             painter.fillRect(QRectF(0, 0, self.width(), 6), grad)
-            thumb_color = QColor("#8e8e96")
+            thumb_color = QColor("#8E80B8") if self._companion_theme else QColor("#8e8e96")
             thumb_x = 3.0
 
         painter.setClipping(False)
@@ -390,7 +400,12 @@ class _AccordionChevron(QWidget):
     def __init__(self, expanded: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._expanded = expanded
+        self._color = QColor(TEXT_SECONDARY)
         self.setFixedSize(14, 14)
+
+    def set_color(self, hex_color: str) -> None:
+        self._color = QColor(hex_color)
+        self.update()
 
     def setExpanded(self, expanded: bool) -> None:
         self._expanded = expanded
@@ -399,7 +414,7 @@ class _AccordionChevron(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(TEXT_SECONDARY), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        pen = QPen(self._color, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
         if self._expanded:
             painter.drawPolyline([QPointF(3.0, 5.0), QPointF(7.0, 9.0), QPointF(11.0, 5.0)])
@@ -422,6 +437,7 @@ class BorderlessAccordion(QWidget):
         super().__init__(parent)
         self._expanded = expanded
         self._hovered = False
+        self._companion_theme = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -469,9 +485,30 @@ class BorderlessAccordion(QWidget):
         root.addWidget(self.body)
 
     def _apply_header_style(self) -> None:
-        bg = BG_RAISED_HOVER if self._hovered else "#202025"
+        if self._companion_theme:
+            bg = "#D7CEE8" if self._hovered else "#E4DFF0"
+        else:
+            bg = BG_RAISED_HOVER if self._hovered else "#202025"
         self.header.setStyleSheet(
             f"QFrame#AccordionHeader {{ background-color: {bg}; border: none; border-radius: 10px; }}"
+        )
+
+    def set_companion_theme(self, enabled: bool) -> None:
+        self._companion_theme = bool(enabled)
+        self._apply_header_style()
+        if self._companion_theme:
+            title_fg, status_fg, chev_fg = "#20243D", "#7E6FA8", "#534A75"
+        else:
+            title_fg, status_fg, chev_fg = TEXT_PRIMARY, TEXT_MUTED, TEXT_SECONDARY
+        self._chevron.set_color(chev_fg)
+        self.title_lbl.setStyleSheet(
+            f"color: {title_fg}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+            "font-size: 13px; font-weight: 600;"
+        )
+        self.status_lbl.setStyleSheet(
+            f"color: {status_fg}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
         )
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802

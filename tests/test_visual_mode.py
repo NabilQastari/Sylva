@@ -46,6 +46,10 @@ def qt_app() -> QApplication:
 
 
 def test_visual_mode_config_default_and_settings_switch(qt_app: QApplication, tmp_path: Path) -> None:
+    from PySide6.QtGui import QColor
+    from sylva.ui.companion_bubbles import BUBBLE_BG_TOP
+    from sylva.ui.theme import BG_PANEL
+
     cfg = load_config(root_dir=tmp_path)
     assert cfg.visual_mode == VisualMode.QUIET_TRAY
 
@@ -56,9 +60,16 @@ def test_visual_mode_config_default_and_settings_switch(qt_app: QApplication, tm
         autostart_enabled=False,
         on_save=lambda new_cfg, _auto: saved.append(new_cfg),
     )
+    assert win._companion_theme is False
+    assert win._card._bottom_color == QColor(BG_PANEL)
+
     idx = win.combo_visual_mode.findData(VisualMode.DESKTOP_COMPANION.value)
     assert idx >= 0
     win.combo_visual_mode.setCurrentIndex(idx)
+    qt_app.processEvents()
+    assert win._companion_theme is True
+    assert win._card._top_color == QColor(BUBBLE_BG_TOP)
+
     win.save_btn.click()
     qt_app.processEvents()
 
