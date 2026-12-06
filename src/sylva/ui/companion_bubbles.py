@@ -6,7 +6,7 @@ from typing import Callable
 
 import pyperclip
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeyEvent, QLinearGradient, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeyEvent, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -172,21 +172,151 @@ def style_lavender_button(
 
 
 class MiniVisorBadge(QWidget):
-    """Compact Midnight Navy visor emblem echoing Capsule Bot's eyes."""
+    """Compact Midnight Navy visor emblem reflecting Capsule Bot's live expression."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(20, 13)
+        self._expression = "normal"
+
+    def expression(self) -> str:
+        return self._expression
+
+    def set_expression(self, expression: str) -> None:
+        normalized = (expression or "normal").strip().lower()
+        if self._expression != normalized:
+            self._expression = normalized
+            self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        expr = self._expression
+        soothed = expr.endswith("_soothed")
+        base_expr = expr[:-8] if soothed else expr
+
+        # Visor body tint subtly reflects intense emotions
+        if base_expr == "rage":
+            bg = QColor("#3E1822")
+        elif base_expr == "angry_t2":
+            bg = QColor("#2E1C30")
+        elif base_expr in ("cry_loud", "cry_medium", "sad_t2"):
+            bg = QColor("#182140")
+        else:
+            bg = QColor(BUBBLE_CTA_BG)
+
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(BUBBLE_CTA_BG))
+        painter.setBrush(bg)
         painter.drawRoundedRect(0, 0, 20, 13, 6.5, 6.5)
-        painter.setBrush(QColor("#EAE7F2"))
-        painter.drawRoundedRect(5, 4, 3, 5, 1.5, 1.5)
-        painter.drawRoundedRect(12, 4, 3, 5, 1.5, 1.5)
+
+        if base_expr == "rage":
+            painter.setPen(QPen(QColor("#FF784E"), 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(0.5, 0.5, 19.0, 12.0, 6.0, 6.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+
+        if soothed:
+            painter.setBrush(QColor(255, 154, 178, 175))
+            painter.drawEllipse(QPointF(3.3, 8.8), 1.4, 1.0)
+            painter.drawEllipse(QPointF(16.7, 8.8), 1.4, 1.0)
+
+        if base_expr in ("head_pat", "tap_react", "happy"):
+            pen = QPen(QColor("#FFF6FA"), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for cx in (6.5, 13.5):
+                arc = QPainterPath()
+                arc.moveTo(cx - 2.0, 7.2)
+                arc.quadTo(cx, 4.4, cx + 2.0, 7.2)
+                painter.drawPath(arc)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 160, 185, 170))
+            painter.drawEllipse(QPointF(3.3, 8.8), 1.3, 0.9)
+            painter.drawEllipse(QPointF(16.7, 8.8), 1.3, 0.9)
+        elif base_expr == "sleeping":
+            painter.setPen(QPen(QColor("#C8C2DC"), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(4.6, 7.0), QPointF(8.2, 7.0))
+            painter.drawLine(QPointF(11.8, 7.0), QPointF(15.4, 7.0))
+        elif base_expr in ("eye_poke", "dizzy"):
+            painter.setPen(QPen(QColor("#EAE7F2"), 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            # > < squeezed eyes
+            painter.drawLine(QPointF(4.8, 4.6), QPointF(7.8, 6.5))
+            painter.drawLine(QPointF(7.8, 6.5), QPointF(4.8, 8.4))
+            painter.drawLine(QPointF(15.2, 4.6), QPointF(12.2, 6.5))
+            painter.drawLine(QPointF(12.2, 6.5), QPointF(15.2, 8.4))
+        elif base_expr == "cheek_pinch":
+            painter.setBrush(QColor("#EAE7F2"))
+            painter.drawEllipse(QPointF(6.5, 6.5), 1.8, 2.2)
+            painter.setPen(QPen(QColor("#EAE7F2"), 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(15.0, 4.8), QPointF(12.2, 6.5))
+            painter.drawLine(QPointF(12.2, 6.5), QPointF(15.0, 8.2))
+        elif base_expr == "surprised":
+            painter.setBrush(QColor("#F5F3FA"))
+            painter.drawEllipse(QPointF(6.5, 6.5), 2.1, 2.5)
+            painter.drawEllipse(QPointF(13.5, 6.5), 2.1, 2.5)
+        elif base_expr == "thinking":
+            painter.setBrush(QColor("#8EC8FF"))
+            painter.drawRoundedRect(5, 4, 3, 4, 1.5, 1.5)
+            painter.drawRoundedRect(12, 5, 3, 3, 1.5, 1.5)
+        elif base_expr == "speaking":
+            painter.setBrush(QColor("#FFFFFF"))
+            painter.drawRoundedRect(5, 3.5, 3, 6, 1.5, 1.5)
+            painter.drawRoundedRect(12, 3.5, 3, 6, 1.5, 1.5)
+        elif base_expr == "annoyed_t1":
+            painter.setBrush(QColor("#F5DFD6"))
+            painter.drawRoundedRect(5, 5, 3, 3.5, 1.2, 1.2)
+            painter.drawRoundedRect(12, 5, 3, 3.5, 1.2, 1.2)
+            painter.setPen(QPen(QColor("#FFB69E"), 1.25, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(4.4, 3.8), QPointF(8.4, 5.2))
+            painter.drawLine(QPointF(15.6, 3.8), QPointF(11.6, 5.2))
+        elif base_expr in ("angry_t2", "rage"):
+            eye_col = QColor("#FF6E4A") if base_expr == "rage" else QColor("#FF9E84")
+            painter.setBrush(eye_col)
+            l_tri = QPainterPath()
+            l_tri.moveTo(4.6, 4.3)
+            l_tri.lineTo(8.4, 6.0)
+            l_tri.lineTo(8.1, 8.6)
+            l_tri.lineTo(4.9, 8.6)
+            l_tri.closeSubpath()
+            r_tri = QPainterPath()
+            r_tri.moveTo(15.4, 4.3)
+            r_tri.lineTo(11.6, 6.0)
+            r_tri.lineTo(11.9, 8.6)
+            r_tri.lineTo(15.1, 8.6)
+            r_tri.closeSubpath()
+            painter.drawPath(l_tri)
+            painter.drawPath(r_tri)
+        elif base_expr in ("sad_t1", "sad_t2"):
+            painter.setBrush(QColor("#8FC2FF"))
+            painter.drawRoundedRect(5, 5, 3, 4, 1.4, 1.4)
+            painter.drawRoundedRect(12, 5, 3, 4, 1.4, 1.4)
+            painter.setPen(QPen(QColor("#BBD9FF"), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(4.4, 5.2), QPointF(8.3, 3.8))
+            painter.drawLine(QPointF(15.6, 5.2), QPointF(11.7, 3.8))
+            if base_expr == "sad_t2":
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#62B5FF"))
+                painter.drawEllipse(QPointF(6.5, 10.2), 1.1, 1.3)
+                painter.drawEllipse(QPointF(13.5, 10.2), 1.1, 1.3)
+        elif base_expr in ("cry_medium", "cry_loud"):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#64B8FF"))
+            painter.drawRoundedRect(5.2, 6.5, 2.4, 4.5, 1.0, 1.0)
+            painter.drawRoundedRect(12.4, 6.5, 2.4, 4.5, 1.0, 1.0)
+            if base_expr == "cry_loud":
+                painter.setPen(QPen(QColor("#EAF6FF"), 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(4.6, 4.4), QPointF(8.0, 6.2))
+                painter.drawLine(QPointF(8.0, 6.2), QPointF(4.6, 7.6))
+                painter.drawLine(QPointF(15.4, 4.4), QPointF(12.0, 6.2))
+                painter.drawLine(QPointF(12.0, 6.2), QPointF(15.4, 7.6))
+            else:
+                painter.setPen(QPen(QColor("#DCEEFF"), 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(4.5, 6.2), QPointF(8.2, 5.2))
+                painter.drawLine(QPointF(15.5, 6.2), QPointF(11.8, 5.2))
+        else:
+            painter.setBrush(QColor("#EAE7F2"))
+            painter.drawRoundedRect(5, 4, 3, 5, 1.5, 1.5)
+            painter.drawRoundedRect(12, 4, 3, 5, 1.5, 1.5)
 
 
 class _PillContainer(QFrame):
@@ -684,7 +814,8 @@ class CompanionPromptBubble(_AnchoredBubbleBase):
 
         header = QHBoxLayout()
         header.setSpacing(8)
-        header.addWidget(MiniVisorBadge(content))
+        self._visor_badge = MiniVisorBadge(content)
+        header.addWidget(self._visor_badge)
 
         self._mode_pill = _PillContainer(BUBBLE_RAISED, content)
         self._mode_pill.setFixedHeight(22)

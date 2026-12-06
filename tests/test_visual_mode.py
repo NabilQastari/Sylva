@@ -664,13 +664,20 @@ def test_companion_anger_two_tier_rage_cooldown_and_shortcut_rules(
     widget.spawn_at_default(show_now=True)
     dpos = widget.default_pos()
 
-    # 3 pokes -> Tier 1 (Kesal); interruptible by shortcut
-    for _ in range(3):
+    # 5 pokes stay below Tier 1 (now 3x higher: T1=9, T2=21, Peak=33); 9 pokes reach Tier 1 (Kesal)
+    for _ in range(5):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 42), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 42), Qt.MouseButton.NoButton)
+    assert widget._emotion_tier == 0
+    for _ in range(4):
         _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 42), Qt.MouseButton.LeftButton)
         _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 42), Qt.MouseButton.NoButton)
     assert widget._emotion_track == "anger"
     assert widget._emotion_tier == 1
     assert widget._state == CompanionState.ANNOYED_T1
+    tap_t1_pose = build_pose_for_state(CompanionState.TAP_REACT, elapsed_sec=0.2, emotion_overlay="angry_t1")
+    assert tap_t1_pose.eye_mode == "annoyed"
+    assert tap_t1_pose.head_mood == "annoyed"
     widget.interrupt_for_shortcut()
     assert widget._emotion_tier == 0
     assert widget._state == CompanionState.IDLE
@@ -680,35 +687,38 @@ def test_companion_anger_two_tier_rage_cooldown_and_shortcut_rules(
     widget.move(round(widget._pos_x), round(widget._pos_y))
     widget._walk_mood = CompanionState.WALK_CALM
     widget._set_motion("walk_home")
-    for _ in range(7):
+    for _ in range(21):
         _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(68, 44), Qt.MouseButton.LeftButton)
         _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(68, 44), Qt.MouseButton.NoButton)
     assert widget._motion_mode == "walk_home"
     assert widget._emotion_tier == 2
     assert widget._walk_mood == CompanionState.WALK_ANNOYED
 
-    # Tier 2 persists through shortcuts (THINKING/SPEAKING keep angry_t2 overlay) & angry tap text
+    # Tier 2 persists through shortcuts (THINKING/SPEAKING keep angry_t2 overlay) & angry tap text + eye colab
     widget.interrupt_for_shortcut()
     assert widget._emotion_tier == 2
     assert widget._state == CompanionState.ANGRY_T2
     thinking_pose = build_pose_for_state(CompanionState.THINKING, elapsed_sec=0.2, emotion_overlay="angry_t2")
     assert thinking_pose.head_mood == "angry"
     assert thinking_pose.eye_mode == "angry_glare"
-    assert thinking_pose.blush_mode == "anger_mark"
+    assert thinking_pose.anger_mark is True
     tap_angry_pose = build_pose_for_state(CompanionState.TAP_REACT, elapsed_sec=0.2, emotion_overlay="angry_t2")
-    assert tap_angry_pose.brow_overlay == "angry"
+    assert tap_angry_pose.eye_mode == "angry_glare"
+    assert tap_angry_pose.anger_mark is True
+    poke_angry_pose = build_pose_for_state(CompanionState.EYE_POKE, elapsed_sec=0.2, emotion_overlay="angry_t2")
+    assert poke_angry_pose.brow_overlay == "angry"
 
     _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 58), Qt.MouseButton.LeftButton)
     _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 58), Qt.MouseButton.NoButton)
     assert widget._micro_bubble.label.text() in ("APASIH?!", "STOP!", "Lagi gak mood!", "😡")
     widget._micro_bubble.dismiss()
 
-    # Wait out tap_pause, then +4 cheek pinches while displaced -> RAGE walking home!
+    # Wait out tap_pause, then +12 cheek pinches (21 + 12 = 33) while displaced -> RAGE walking home!
     widget._pos_x = float(dpos.x() - 140)
     widget.move(round(widget._pos_x), round(widget._pos_y))
     widget._set_motion("idle")
     widget._set_state(CompanionState.ANGRY_T2)
-    for _ in range(4):
+    for _ in range(12):
         _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(28, 44), Qt.MouseButton.LeftButton)
         _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(28, 44), Qt.MouseButton.NoButton)
 
@@ -746,11 +756,23 @@ def test_companion_anger_two_tier_rage_cooldown_and_shortcut_rules(
     assert widget._emotion_tier == 2
     assert widget._state == CompanionState.ANGRY_T2
 
-    # Head-pat in Tier 2 speeds up recovery back to Tier 1 -> Normal
+    # Head-pat in Tier 2 has NO chat bubble, softens expression (colab soothed), and calms gradually (~1.5s/pat)
+    widget._micro_bubble.dismiss()
     rem_before = widget._emotion_timer
     _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 25), Qt.MouseButton.LeftButton)
     _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 25), Qt.MouseButton.NoButton)
-    assert widget._emotion_timer < rem_before
+    assert not widget._micro_bubble.isVisible()
+    assert widget._zone_react_state is None
+    assert widget._soothed_until > fake_now[0]
+    assert widget._emotion_timer == pytest.approx(rem_before - 1.5, abs=0.05)
+    assert widget.current_badge_expression() == "angry_t2_soothed"
+    soothed_pose = build_pose_for_state(
+        CompanionState.ANGRY_T2, elapsed_sec=0.2, emotion_overlay="angry_t2", soothed=True
+    )
+    assert soothed_pose.eye_mode == "angry_glare"
+    assert soothed_pose.anger_mark is True
+    assert soothed_pose.blush_mode == "soft"
+    assert soothed_pose.mouth_mode == "frown"
 
     for _ in range(600):
         fake_now[0] += 0.05
@@ -760,6 +782,58 @@ def test_companion_anger_two_tier_rage_cooldown_and_shortcut_rules(
     assert widget._emotion_tier == 0
     assert widget._state == CompanionState.IDLE
 
+    widget._micro_bubble.dismiss()
+    widget.shutdown()
+
+
+def test_dynamic_mini_visor_badge_syncs_across_bubbles(qt_app: QApplication) -> None:
+    from sylva.config import OperatingMode
+    from sylva.ui.quick_chat import QuickChatWindow
+
+    widget = DesktopCompanionWidget()
+    widget.spawn_at_default(show_now=True)
+
+    chat = QuickChatWindow(
+        mode=OperatingMode.READ_ONLY,
+        model_name="gemini-2.5-flash",
+        include_screen_default=False,
+        initial_messages=[],
+        on_send=lambda *_a: None,
+        on_reset=lambda: None,
+    )
+    widget.attach_quick_chat(chat)
+    prompt = widget.open_prompt_bubble(OperatingMode.READ_ONLY, on_submit=lambda _text: None)
+
+    assert widget.current_badge_expression() == "normal"
+    assert prompt._visor_badge.expression() == "normal"
+    assert chat._visor_badge.expression() == "normal"
+    assert widget._output_bubble._visor_badge.expression() == "normal"
+
+    widget._apply_disturbance(21, preferred_track="anger")
+    assert widget.current_badge_expression() == "angry_t2"
+    assert prompt._visor_badge.expression() == "angry_t2"
+    assert chat._visor_badge.expression() == "angry_t2"
+    assert widget._output_bubble._visor_badge.expression() == "angry_t2"
+
+    # Petting while Tier 2 switches badge to *_soothed
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 25), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 25), Qt.MouseButton.NoButton)
+    assert prompt._visor_badge.expression() == "angry_t2_soothed"
+    assert chat._visor_badge.expression() == "angry_t2_soothed"
+
+    # Peak sadness syncs cry_loud to badges and renders cleanly across expressions
+    widget._reset_emotion()
+    widget._apply_disturbance(33, preferred_track="sad")
+    assert chat._visor_badge.expression() == "cry_loud"
+    for expr in ("normal", "head_pat", "thinking", "angry_t2", "rage", "sad_t2_soothed", "cry_loud"):
+        prompt._visor_badge.set_expression(expr)
+        img = QImage(20, 13, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        prompt._visor_badge.render(img)
+        assert img.pixelColor(10, 6).alpha() > 0
+
+    prompt.close()
+    chat.close()
     widget._micro_bubble.dismiss()
     widget.shutdown()
 
@@ -782,14 +856,14 @@ def test_companion_sad_two_tier_nearest_edge_hide_and_medium_cry(
     widget.move(round(widget._pos_x), round(widget._pos_y))
     widget.show()
 
-    # Trigger Sad Tier 1 via disturbance on sad track, then escalate +8 more disturbances -> Peak
-    widget._apply_disturbance(3, preferred_track="sad")
+    # Trigger Sad Tier 1 (9 pts), then escalate +12 -> Tier 2 (21 pts) -> +12 -> Peak (33 pts)
+    widget._apply_disturbance(9, preferred_track="sad")
     assert widget._emotion_track == "sad"
     assert widget._emotion_tier == 1
     assert widget._state == CompanionState.SAD_T1
 
-    # Disturbing while sad keeps her on sad track and reaches Tier 2 -> Peak
-    for _ in range(4):
+    # Disturbing while sad keeps her on sad track and reaches Tier 2
+    for _ in range(12):
         _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(68, 44), Qt.MouseButton.LeftButton)
         _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(68, 44), Qt.MouseButton.NoButton)
     assert widget._emotion_track == "sad"
@@ -805,13 +879,16 @@ def test_companion_sad_two_tier_nearest_edge_hide_and_medium_cry(
     assert speak_pose.eye_mode == "sad_deep"
     assert speak_pose.tear_level == "medium"
     tap_sad_pose = build_pose_for_state(CompanionState.TAP_REACT, elapsed_sec=0.2, emotion_overlay="sad_t2")
-    assert tap_sad_pose.brow_overlay == "sad"
+    assert tap_sad_pose.eye_mode == "sad_deep"
+    assert tap_sad_pose.tear_level == "medium"
+    poke_sad_pose = build_pose_for_state(CompanionState.EYE_POKE, elapsed_sec=0.2, emotion_overlay="sad_t2")
+    assert poke_sad_pose.brow_overlay == "sad"
 
     # Place back near left half before pushing to Sad Peak -> runs to nearest 'left' edge
     widget._pos_x = float(geom.left() + 180)
     widget._pos_y = float(dpos.y())
     widget.move(round(widget._pos_x), round(widget._pos_y))
-    for _ in range(4):
+    for _ in range(12):
         _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 42), Qt.MouseButton.LeftButton)
         _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 42), Qt.MouseButton.NoButton)
     assert widget._emotion_tier == 3
@@ -839,5 +916,57 @@ def test_companion_sad_two_tier_nearest_edge_hide_and_medium_cry(
     assert widget._state == CompanionState.SAD_T2
     assert (widget.pos() - dpos).manhattanLength() <= 2
 
+    widget._micro_bubble.dismiss()
+    widget.shutdown()
+
+
+def test_dynamic_mini_visor_badge_syncs_across_bubbles(qt_app: QApplication) -> None:
+    from sylva.config import OperatingMode
+    from sylva.ui.quick_chat import QuickChatWindow
+
+    widget = DesktopCompanionWidget()
+    widget.spawn_at_default(show_now=True)
+
+    chat = QuickChatWindow(
+        mode=OperatingMode.READ_ONLY,
+        model_name="gemini-2.5-flash",
+        include_screen_default=False,
+        initial_messages=[],
+        on_send=lambda *_a: None,
+        on_reset=lambda: None,
+    )
+    widget.attach_quick_chat(chat)
+    prompt = widget.open_prompt_bubble(OperatingMode.READ_ONLY, on_submit=lambda _text: None)
+
+    assert widget.current_badge_expression() == "normal"
+    assert prompt._visor_badge.expression() == "normal"
+    assert chat._visor_badge.expression() == "normal"
+    assert widget._output_bubble._visor_badge.expression() == "normal"
+
+    widget._apply_disturbance(21, preferred_track="anger")
+    assert widget.current_badge_expression() == "angry_t2"
+    assert prompt._visor_badge.expression() == "angry_t2"
+    assert chat._visor_badge.expression() == "angry_t2"
+    assert widget._output_bubble._visor_badge.expression() == "angry_t2"
+
+    # Petting while Tier 2 switches badge to *_soothed
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 25), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 25), Qt.MouseButton.NoButton)
+    assert prompt._visor_badge.expression() == "angry_t2_soothed"
+    assert chat._visor_badge.expression() == "angry_t2_soothed"
+
+    # Peak sadness syncs cry_loud to badges and renders cleanly across expressions
+    widget._reset_emotion()
+    widget._apply_disturbance(33, preferred_track="sad")
+    assert chat._visor_badge.expression() == "cry_loud"
+    for expr in ("normal", "head_pat", "thinking", "angry_t2", "rage", "sad_t2_soothed", "cry_loud"):
+        prompt._visor_badge.set_expression(expr)
+        img = QImage(20, 13, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        prompt._visor_badge.render(img)
+        assert img.pixelColor(10, 6).alpha() > 0
+
+    prompt.close()
+    chat.close()
     widget._micro_bubble.dismiss()
     widget.shutdown()

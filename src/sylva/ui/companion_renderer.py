@@ -72,12 +72,13 @@ class CompanionPose:
     think_phase: float = 0.0
     tear_phase: float = 0.0
     head_mood: str = "neutral"  # neutral, angry, annoyed, sad, sad_deep, rage, dizzy
-    blush_mode: str = "none"  # none, soft, pinch_left, pinch_right, anger_mark
+    blush_mode: str = "none"  # none, soft, pinch_left, pinch_right
+    anger_mark: bool = False
     flame_aura: bool = False
     flame_phase: float = 0.0
     tear_level: str = "none"  # none, light, medium, heavy_trail
     body_bulge: str = "none"  # none, left, right
-    brow_overlay: str = "none"  # none, angry, sad
+    brow_overlay: str = "none"  # none, annoyed, angry, sad
 
 
 def blend_color(base: QColor, target: QColor, ratio: float) -> QColor:
@@ -99,33 +100,69 @@ def build_pose_for_state(
     landing_squash: float = 0.0,
     walking: bool = False,
     emotion_overlay: str = "none",
+    soothed: bool = False,
 ) -> CompanionPose:
     """Compute animated pose parameters for any CompanionState at elapsed_sec."""
     gx = max(-3.0, min(3.0, gaze_x))
     gy = max(-2.5, min(2.5, gaze_y))
     dir_sign = -1 if facing < 0 else 1
 
+    def _apply_soothed(pose: CompanionPose) -> CompanionPose:
+        if not soothed:
+            return pose
+        sway = math.sin(elapsed_sec * 7.5)
+        pose.sx = round(pose.sx * 1.04, 4)
+        pose.sy = round(pose.sy * 0.96, 4)
+        pose.tilt_deg += 2.5 * sway
+        pose.offset_y += 1.5
+        if pose.blush_mode == "none":
+            pose.blush_mode = "soft"
+        if pose.mouth_mode == "grit_frown":
+            pose.mouth_mode = "frown"
+        elif pose.mouth_mode in ("frown", "quiver"):
+            pose.mouth_mode = "flat"
+        return pose
+
     def _apply_overlay(pose: CompanionPose) -> CompanionPose:
-        if emotion_overlay == "angry_t2":
+        if emotion_overlay == "angry_t1":
+            pose.head_mood = "annoyed"
+            if pose.eye_mode in ("normal", "happy"):
+                pose.eye_mode = "annoyed"
+            else:
+                pose.brow_overlay = "annoyed"
+            if pose.mouth_mode == "none":
+                pose.mouth_mode = "frown"
+        elif emotion_overlay == "angry_t2":
             pose.head_mood = "angry"
-            pose.blush_mode = "anger_mark"
-            if pose.eye_mode == "normal":
+            pose.anger_mark = True
+            if pose.eye_mode in ("normal", "happy"):
                 pose.eye_mode = "angry_glare"
             else:
                 pose.brow_overlay = "angry"
             if pose.mouth_mode == "none":
                 pose.mouth_mode = "grit_frown"
+        elif emotion_overlay == "sad_t1":
+            pose.head_mood = "sad"
+            if pose.tear_level == "none":
+                pose.tear_level = "light"
+            pose.tear_phase = (elapsed_sec * 1.2) % 1.0
+            if pose.eye_mode in ("normal", "happy"):
+                pose.eye_mode = "sad"
+            else:
+                pose.brow_overlay = "sad"
+            if pose.mouth_mode == "none":
+                pose.mouth_mode = "frown"
         elif emotion_overlay == "sad_t2":
             pose.head_mood = "sad_deep"
             pose.tear_level = "medium"
             pose.tear_phase = (elapsed_sec * 1.5) % 1.0
-            if pose.eye_mode == "normal":
+            if pose.eye_mode in ("normal", "happy"):
                 pose.eye_mode = "sad_deep"
             else:
                 pose.brow_overlay = "sad"
             if pose.mouth_mode == "none":
                 pose.mouth_mode = "quiver"
-        return pose
+        return _apply_soothed(pose)
 
     if state == CompanionState.IDLE:
         breath = math.sin(elapsed_sec * 2.2)
@@ -320,55 +357,63 @@ def build_pose_for_state(
 
     if state == CompanionState.EYE_POKE:
         recoil = math.sin(min(elapsed_sec, 0.35) * math.pi / 0.35)
-        return CompanionPose(
-            state=state,
-            sx=0.95,
-            sy=1.05,
-            tilt_deg=-7.0 * recoil,
-            offset_y=-1.5 * recoil,
-            eye_mode="wince",
-            mouth_mode="wavy",
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                sx=0.95,
+                sy=1.05,
+                tilt_deg=-7.0 * recoil,
+                offset_y=-1.5 * recoil,
+                eye_mode="wince",
+                mouth_mode="wavy",
+            )
         )
 
     if state in (CompanionState.CHEEK_PINCH_L, CompanionState.CHEEK_PINCH_R):
         is_left = state == CompanionState.CHEEK_PINCH_L
         pull = -1.0 if is_left else 1.0
-        return CompanionPose(
-            state=state,
-            sx=1.07,
-            sy=0.96,
-            tilt_deg=5.0 * pull,
-            offset_x=2.0 * pull,
-            eye_mode="pinch_squint_l" if is_left else "pinch_squint_r",
-            mouth_mode="pinch_o",
-            blush_mode="pinch_left" if is_left else "pinch_right",
-            body_bulge="left" if is_left else "right",
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                sx=1.07,
+                sy=0.96,
+                tilt_deg=5.0 * pull,
+                offset_x=2.0 * pull,
+                eye_mode="pinch_squint_l" if is_left else "pinch_squint_r",
+                mouth_mode="pinch_o",
+                blush_mode="pinch_left" if is_left else "pinch_right",
+                body_bulge="left" if is_left else "right",
+            )
         )
 
     if state == CompanionState.ANNOYED_T1:
         breath = math.sin(elapsed_sec * 3.0)
-        return CompanionPose(
-            state=state,
-            sx=1.0 - 0.01 * breath,
-            sy=1.0 + 0.015 * breath,
-            gaze_x=gx * 0.7,
-            gaze_y=gy * 0.5,
-            eye_mode="annoyed",
-            mouth_mode="frown",
-            head_mood="annoyed",
+        return _apply_soothed(
+            CompanionPose(
+                state=state,
+                sx=1.0 - 0.01 * breath,
+                sy=1.0 + 0.015 * breath,
+                gaze_x=gx * 0.7,
+                gaze_y=gy * 0.5,
+                eye_mode="annoyed",
+                mouth_mode="frown",
+                head_mood="annoyed",
+            )
         )
 
     if state == CompanionState.ANGRY_T2:
         tremble = math.sin(elapsed_sec * 18.0)
-        return CompanionPose(
-            state=state,
-            tilt_deg=-3.0 + 0.8 * tremble,
-            gaze_x=gx * 0.6,
-            gaze_y=gy * 0.4,
-            eye_mode="angry_glare",
-            mouth_mode="grit_frown",
-            head_mood="angry",
-            blush_mode="anger_mark",
+        return _apply_soothed(
+            CompanionPose(
+                state=state,
+                tilt_deg=-3.0 + 0.8 * tremble,
+                gaze_x=gx * 0.6,
+                gaze_y=gy * 0.4,
+                eye_mode="angry_glare",
+                mouth_mode="grit_frown",
+                head_mood="angry",
+                anger_mark=True,
+            )
         )
 
     if state == CompanionState.RAGE:
@@ -388,39 +433,43 @@ def build_pose_for_state(
             show_feet=walking,
             feet_phase=stride,
             head_mood="rage",
-            blush_mode="anger_mark",
+            anger_mark=True,
             flame_aura=True,
             flame_phase=elapsed_sec,
         )
 
     if state == CompanionState.SAD_T1:
         breath = math.sin(elapsed_sec * 1.8)
-        return CompanionPose(
-            state=state,
-            sy=0.98 + 0.015 * breath,
-            offset_y=1.0,
-            gaze_x=gx * 0.5,
-            gaze_y=0.8,
-            eye_mode="sad",
-            mouth_mode="frown",
-            head_mood="sad",
-            tear_level="light",
-            tear_phase=(elapsed_sec * 1.2) % 1.0,
+        return _apply_soothed(
+            CompanionPose(
+                state=state,
+                sy=0.98 + 0.015 * breath,
+                offset_y=1.0,
+                gaze_x=gx * 0.5,
+                gaze_y=0.8,
+                eye_mode="sad",
+                mouth_mode="frown",
+                head_mood="sad",
+                tear_level="light",
+                tear_phase=(elapsed_sec * 1.2) % 1.0,
+            )
         )
 
     if state == CompanionState.SAD_T2:
         sway = math.sin(elapsed_sec * 2.2)
-        return CompanionPose(
-            state=state,
-            sx=0.96,
-            sy=1.02,
-            tilt_deg=-5.5 + 1.2 * sway,
-            offset_y=2.2,
-            eye_mode="sad_deep",
-            mouth_mode="quiver",
-            head_mood="sad_deep",
-            tear_level="medium",
-            tear_phase=(elapsed_sec * 1.6) % 1.0,
+        return _apply_soothed(
+            CompanionPose(
+                state=state,
+                sx=0.96,
+                sy=1.02,
+                tilt_deg=-5.5 + 1.2 * sway,
+                offset_y=2.2,
+                eye_mode="sad_deep",
+                mouth_mode="quiver",
+                head_mood="sad_deep",
+                tear_level="medium",
+                tear_phase=(elapsed_sec * 1.6) % 1.0,
+            )
         )
 
     if state == CompanionState.CRY_LOUD:
@@ -542,7 +591,7 @@ class CompanionRenderer:
         if pose.show_feet:
             self._draw_feet(painter, pose.feet_phase, pose.facing, front=True)
 
-        if pose.blush_mode == "anger_mark":
+        if pose.anger_mark:
             self._draw_anger_mark(painter, fiery=pose.flame_aura)
 
         self._draw_visor(painter)
@@ -885,8 +934,12 @@ class CompanionRenderer:
             painter.drawLine(QPointF(ex_l - 3.6, ey - 3.8), QPointF(ex_l + 2.4, ey - 6.0))
             painter.drawLine(QPointF(ex_r + 3.6, ey - 3.8), QPointF(ex_r - 2.4, ey - 6.0))
 
-        # Persistent Tier 2 brow overlay during THINKING / SPEAKING / TAP_REACT
-        if pose.brow_overlay == "angry":
+        # Persistent brow overlay during THINKING / SPEAKING / TAP_REACT / EYE_POKE / CHEEK_PINCH
+        if pose.brow_overlay == "annoyed":
+            painter.setPen(QPen(QColor("#E5AE7E"), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(ex_l - 3.5, ey - 5.0), QPointF(ex_l + 3.0, ey - 2.6))
+            painter.drawLine(QPointF(ex_r + 3.5, ey - 5.0), QPointF(ex_r - 3.0, ey - 2.6))
+        elif pose.brow_overlay == "angry":
             painter.setPen(QPen(QColor("#FF8080"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(ex_l - 3.8, ey - 5.6), QPointF(ex_l + 3.2, ey - 2.2))
             painter.drawLine(QPointF(ex_r + 3.8, ey - 5.6), QPointF(ex_r - 3.2, ey - 2.2))
