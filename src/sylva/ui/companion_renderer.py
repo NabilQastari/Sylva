@@ -33,6 +33,17 @@ class CompanionState(str, Enum):
     WALK_CALM = "walk_calm"
     WALK_ANNOYED = "walk_annoyed"
     SLEEPING = "sleeping"
+    HEAD_PAT = "head_pat"
+    EYE_POKE = "eye_poke"
+    CHEEK_PINCH_L = "cheek_pinch_l"
+    CHEEK_PINCH_R = "cheek_pinch_r"
+    ANNOYED_T1 = "annoyed_t1"
+    ANGRY_T2 = "angry_t2"
+    RAGE = "rage"
+    SAD_T1 = "sad_t1"
+    SAD_T2 = "sad_t2"
+    CRY_LOUD = "cry_loud"
+    CRY_MEDIUM = "cry_medium"
 
 
 @dataclass(slots=True)
@@ -60,7 +71,13 @@ class CompanionPose:
     accent_mode: str = "none"  # none, thinking, speaking, crying
     think_phase: float = 0.0
     tear_phase: float = 0.0
-    head_mood: str = "neutral"  # neutral, angry, annoyed, sad, dizzy
+    head_mood: str = "neutral"  # neutral, angry, annoyed, sad, sad_deep, rage, dizzy
+    blush_mode: str = "none"  # none, soft, pinch_left, pinch_right, anger_mark
+    flame_aura: bool = False
+    flame_phase: float = 0.0
+    tear_level: str = "none"  # none, light, medium, heavy_trail
+    body_bulge: str = "none"  # none, left, right
+    brow_overlay: str = "none"  # none, angry, sad
 
 
 def blend_color(base: QColor, target: QColor, ratio: float) -> QColor:
@@ -80,61 +97,93 @@ def build_pose_for_state(
     facing: int = 1,
     peek_edge: str = "left",
     landing_squash: float = 0.0,
+    walking: bool = False,
+    emotion_overlay: str = "none",
 ) -> CompanionPose:
     """Compute animated pose parameters for any CompanionState at elapsed_sec."""
     gx = max(-3.0, min(3.0, gaze_x))
     gy = max(-2.5, min(2.5, gaze_y))
     dir_sign = -1 if facing < 0 else 1
 
+    def _apply_overlay(pose: CompanionPose) -> CompanionPose:
+        if emotion_overlay == "angry_t2":
+            pose.head_mood = "angry"
+            pose.blush_mode = "anger_mark"
+            if pose.eye_mode == "normal":
+                pose.eye_mode = "angry_glare"
+            else:
+                pose.brow_overlay = "angry"
+            if pose.mouth_mode == "none":
+                pose.mouth_mode = "grit_frown"
+        elif emotion_overlay == "sad_t2":
+            pose.head_mood = "sad_deep"
+            pose.tear_level = "medium"
+            pose.tear_phase = (elapsed_sec * 1.5) % 1.0
+            if pose.eye_mode == "normal":
+                pose.eye_mode = "sad_deep"
+            else:
+                pose.brow_overlay = "sad"
+            if pose.mouth_mode == "none":
+                pose.mouth_mode = "quiver"
+        return pose
+
     if state == CompanionState.IDLE:
         breath = math.sin(elapsed_sec * 2.2)
         blink_cycle = elapsed_sec % 4.2
         is_blink = 3.95 <= blink_cycle <= 4.10
-        return CompanionPose(
-            state=state,
-            sx=1.0 - 0.012 * breath,
-            sy=1.0 + 0.022 * breath,
-            offset_y=-0.6 * breath,
-            gaze_x=gx,
-            gaze_y=gy,
-            facing=dir_sign,
-            blink=is_blink,
-            eye_mode="normal",
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                sx=1.0 - 0.012 * breath,
+                sy=1.0 + 0.022 * breath,
+                offset_y=-0.6 * breath,
+                gaze_x=gx,
+                gaze_y=gy,
+                facing=dir_sign,
+                blink=is_blink,
+                eye_mode="normal",
+            )
         )
 
     if state == CompanionState.TAP_REACT:
         bounce = math.sin(min(elapsed_sec, 0.55) * math.pi / 0.55)
-        return CompanionPose(
-            state=state,
-            sx=1.0 + 0.09 * (1.0 - bounce),
-            sy=1.0 - 0.09 * (1.0 - bounce),
-            offset_y=-5.0 * bounce,
-            eye_mode="happy",
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                sx=1.0 + 0.09 * (1.0 - bounce),
+                sy=1.0 - 0.09 * (1.0 - bounce),
+                offset_y=-5.0 * bounce,
+                eye_mode="happy",
+            )
         )
 
     if state == CompanionState.THINKING:
         sway = math.sin(elapsed_sec * 2.0)
-        return CompanionPose(
-            state=state,
-            tilt_deg=-5.5 + 1.5 * sway,
-            gaze_x=2.4,
-            gaze_y=-2.2,
-            eye_mode="normal",
-            accent_mode="thinking",
-            think_phase=elapsed_sec * 3.0,
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                tilt_deg=-5.5 + 1.5 * sway,
+                gaze_x=2.4,
+                gaze_y=-2.2,
+                eye_mode="normal",
+                accent_mode="thinking",
+                think_phase=elapsed_sec * 3.0,
+            )
         )
 
     if state == CompanionState.SPEAKING:
         pulse = 0.5 + 0.5 * math.sin(elapsed_sec * 12.0)
-        return CompanionPose(
-            state=state,
-            sy=1.0 + 0.02 * math.sin(elapsed_sec * 6.0),
-            gaze_x=gx * 0.5,
-            gaze_y=gy * 0.5,
-            eye_mode="normal",
-            mouth_mode="speak",
-            speak_level=0.35 + 0.65 * pulse,
-            accent_mode="speaking",
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                sy=1.0 + 0.02 * math.sin(elapsed_sec * 6.0),
+                gaze_x=gx * 0.5,
+                gaze_y=gy * 0.5,
+                eye_mode="normal",
+                mouth_mode="speak",
+                speak_level=0.35 + 0.65 * pulse,
+                accent_mode="speaking",
+            )
         )
 
     if state == CompanionState.SURPRISED:
@@ -227,15 +276,17 @@ def build_pose_for_state(
     if state == CompanionState.WALK_CALM:
         stride = math.sin(elapsed_sec * 8.0)
         hop = abs(stride)
-        return CompanionPose(
-            state=state,
-            tilt_deg=4.0 * dir_sign,
-            offset_y=-3.0 * hop,
-            gaze_x=2.2 * dir_sign,
-            facing=dir_sign,
-            eye_mode="normal",
-            show_feet=True,
-            feet_phase=stride,
+        return _apply_overlay(
+            CompanionPose(
+                state=state,
+                tilt_deg=4.0 * dir_sign,
+                offset_y=-3.0 * hop,
+                gaze_x=2.2 * dir_sign,
+                facing=dir_sign,
+                eye_mode="normal",
+                show_feet=True,
+                feet_phase=stride,
+            )
         )
 
     if state == CompanionState.SLEEPING:
@@ -254,22 +305,185 @@ def build_pose_for_state(
             think_phase=(elapsed_sec * 0.55) % 1.0,
         )
 
+    if state == CompanionState.HEAD_PAT:
+        sway = math.sin(elapsed_sec * 7.5)
+        return CompanionPose(
+            state=state,
+            sx=1.06 + 0.02 * abs(sway),
+            sy=0.94 - 0.02 * abs(sway),
+            tilt_deg=3.5 * sway,
+            offset_y=2.0,
+            eye_mode="happy",
+            mouth_mode="soft_smile",
+            blush_mode="soft",
+        )
+
+    if state == CompanionState.EYE_POKE:
+        recoil = math.sin(min(elapsed_sec, 0.35) * math.pi / 0.35)
+        return CompanionPose(
+            state=state,
+            sx=0.95,
+            sy=1.05,
+            tilt_deg=-7.0 * recoil,
+            offset_y=-1.5 * recoil,
+            eye_mode="wince",
+            mouth_mode="wavy",
+        )
+
+    if state in (CompanionState.CHEEK_PINCH_L, CompanionState.CHEEK_PINCH_R):
+        is_left = state == CompanionState.CHEEK_PINCH_L
+        pull = -1.0 if is_left else 1.0
+        return CompanionPose(
+            state=state,
+            sx=1.07,
+            sy=0.96,
+            tilt_deg=5.0 * pull,
+            offset_x=2.0 * pull,
+            eye_mode="pinch_squint_l" if is_left else "pinch_squint_r",
+            mouth_mode="pinch_o",
+            blush_mode="pinch_left" if is_left else "pinch_right",
+            body_bulge="left" if is_left else "right",
+        )
+
+    if state == CompanionState.ANNOYED_T1:
+        breath = math.sin(elapsed_sec * 3.0)
+        return CompanionPose(
+            state=state,
+            sx=1.0 - 0.01 * breath,
+            sy=1.0 + 0.015 * breath,
+            gaze_x=gx * 0.7,
+            gaze_y=gy * 0.5,
+            eye_mode="annoyed",
+            mouth_mode="frown",
+            head_mood="annoyed",
+        )
+
+    if state == CompanionState.ANGRY_T2:
+        tremble = math.sin(elapsed_sec * 18.0)
+        return CompanionPose(
+            state=state,
+            tilt_deg=-3.0 + 0.8 * tremble,
+            gaze_x=gx * 0.6,
+            gaze_y=gy * 0.4,
+            eye_mode="angry_glare",
+            mouth_mode="grit_frown",
+            head_mood="angry",
+            blush_mode="anger_mark",
+        )
+
+    if state == CompanionState.RAGE:
+        stride = math.sin(elapsed_sec * 14.0) if walking else 0.0
+        stomp = abs(stride)
+        tremble = math.sin(elapsed_sec * 26.0)
+        return CompanionPose(
+            state=state,
+            tilt_deg=(7.5 * dir_sign) if walking else (1.5 * tremble),
+            sx=1.04,
+            sy=1.01,
+            offset_x=0.9 * tremble if not walking else 0.0,
+            offset_y=(-3.2 * stomp) if walking else 0.0,
+            facing=dir_sign,
+            eye_mode="rage_glow",
+            mouth_mode="roar",
+            show_feet=walking,
+            feet_phase=stride,
+            head_mood="rage",
+            blush_mode="anger_mark",
+            flame_aura=True,
+            flame_phase=elapsed_sec,
+        )
+
+    if state == CompanionState.SAD_T1:
+        breath = math.sin(elapsed_sec * 1.8)
+        return CompanionPose(
+            state=state,
+            sy=0.98 + 0.015 * breath,
+            offset_y=1.0,
+            gaze_x=gx * 0.5,
+            gaze_y=0.8,
+            eye_mode="sad",
+            mouth_mode="frown",
+            head_mood="sad",
+            tear_level="light",
+            tear_phase=(elapsed_sec * 1.2) % 1.0,
+        )
+
+    if state == CompanionState.SAD_T2:
+        sway = math.sin(elapsed_sec * 2.2)
+        return CompanionPose(
+            state=state,
+            sx=0.96,
+            sy=1.02,
+            tilt_deg=-5.5 + 1.2 * sway,
+            offset_y=2.2,
+            eye_mode="sad_deep",
+            mouth_mode="quiver",
+            head_mood="sad_deep",
+            tear_level="medium",
+            tear_phase=(elapsed_sec * 1.6) % 1.0,
+        )
+
+    if state == CompanionState.CRY_LOUD:
+        stride = math.sin(elapsed_sec * 16.0) if walking else 0.0
+        hop = abs(stride)
+        tremble = math.sin(elapsed_sec * 28.0)
+        return CompanionPose(
+            state=state,
+            tilt_deg=(10.5 * dir_sign) if walking else (-8.0 + 1.5 * tremble),
+            sx=0.98,
+            sy=1.03,
+            offset_x=1.0 * tremble if not walking else 0.0,
+            offset_y=(-3.5 * hop) if walking else 2.5,
+            facing=dir_sign,
+            eye_mode="cry_squint",
+            mouth_mode="wail",
+            show_feet=walking,
+            feet_phase=stride,
+            show_hands="peek" if not walking else "none",
+            show_shadow=walking,
+            head_mood="sad_deep",
+            tear_level="heavy_trail" if walking else "medium",
+            tear_phase=(elapsed_sec * 2.4) % 1.0,
+        )
+
+    if state == CompanionState.CRY_MEDIUM:
+        stride = math.sin(elapsed_sec * 9.0) if walking else 0.0
+        hop = abs(stride)
+        sway = math.sin(elapsed_sec * 2.4)
+        return CompanionPose(
+            state=state,
+            tilt_deg=(5.0 * dir_sign) if walking else (-4.5 + 1.0 * sway),
+            sx=0.98,
+            sy=1.01,
+            offset_y=(-2.5 * hop) if walking else 2.0,
+            facing=dir_sign,
+            eye_mode="cry_squint",
+            mouth_mode="quiver",
+            show_feet=walking,
+            feet_phase=stride,
+            head_mood="sad_deep",
+            tear_level="medium",
+            tear_phase=(elapsed_sec * 1.5) % 1.0,
+        )
+
     # WALK_ANNOYED
     stride = math.sin(elapsed_sec * 12.0)
     stomp = abs(stride)
-    return CompanionPose(
-        state=state,
-        tilt_deg=7.5 * dir_sign,
-        sx=1.02,
-        sy=0.98,
-        offset_y=-3.5 * stomp,
-        gaze_x=2.4 * dir_sign,
-        facing=dir_sign,
-        eye_mode="annoyed",
-        mouth_mode="frown",
-        show_feet=True,
-        feet_phase=stride,
-        head_mood="annoyed",
+    return _apply_overlay(
+        CompanionPose(
+            state=state,
+            tilt_deg=7.5 * dir_sign,
+            sx=1.02,
+            sy=0.98,
+            offset_y=-3.5 * stomp,
+            gaze_x=2.4 * dir_sign,
+            facing=dir_sign,
+            eye_mode="annoyed",
+            mouth_mode="frown",
+            show_feet=True,
+            feet_phase=stride,
+            head_mood="annoyed",
+        )
     )
 
 
@@ -283,9 +497,11 @@ class CompanionRenderer:
 
     # Subtle muted mood tints blended gently at the crown of the head
     MOOD_TINTS = {
-        "angry": QColor("#D65A62"),
+        "angry": QColor("#D64B55"),
+        "rage": QColor("#E03E36"),
         "annoyed": QColor("#D98E54"),
         "sad": QColor("#679AD4"),
+        "sad_deep": QColor("#4A7AB8"),
         "dizzy": QColor("#66B287"),
     }
 
@@ -315,13 +531,19 @@ class CompanionRenderer:
         painter.rotate(pose.tilt_deg)
         painter.scale(pose.sx, pose.sy)
 
+        if pose.flame_aura:
+            self._draw_flame_aura(painter, pose.flame_phase)
+
         if pose.show_feet:
             self._draw_feet(painter, pose.feet_phase, pose.facing, front=False)
 
-        self._draw_body(painter, pose.head_mood)
+        self._draw_body(painter, pose.head_mood, pose.body_bulge)
 
         if pose.show_feet:
             self._draw_feet(painter, pose.feet_phase, pose.facing, front=True)
+
+        if pose.blush_mode == "anger_mark":
+            self._draw_anger_mark(painter, fiery=pose.flame_aura)
 
         self._draw_visor(painter)
         self._draw_face(painter, pose)
@@ -343,12 +565,82 @@ class CompanionRenderer:
         painter.setBrush(grad)
         painter.drawEllipse(QRectF(cx - w / 2, 82.0 - h / 2, w, h))
 
-    def _draw_body(self, painter: QPainter, head_mood: str) -> None:
+    def _draw_flame_aura(self, painter: QPainter, phase: float) -> None:
+        flick = math.sin(phase * 15.0)
+        flick2 = math.cos(phase * 19.0)
+
+        glow = QRadialGradient(QPointF(0.0, -4.0), 44.0)
+        glow.setColorAt(0.0, QColor(255, 110, 45, 135))
+        glow.setColorAt(0.65, QColor(255, 65, 25, 60))
+        glow.setColorAt(1.0, QColor(255, 50, 15, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(glow)
+        painter.drawEllipse(QPointF(0.0, -4.0), 42.0 + 2.0 * flick, 44.0 + 2.0 * flick2)
+
+        outer = QPainterPath()
+        outer.moveTo(-22.0, 24.0)
+        outer.quadTo(-32.0, 14.0, -35.0 - 2.0 * flick, 2.0)
+        outer.quadTo(-29.0, 4.0, -27.0, -2.0)
+        outer.quadTo(-36.0, -10.0, -32.0 - 1.5 * flick2, -24.0)
+        outer.quadTo(-24.0, -18.0, -21.0, -24.0)
+        outer.quadTo(-23.0, -38.0, -13.0, -41.0 - 2.5 * flick)
+        outer.quadTo(-11.0, -31.0, -6.0, -33.0)
+        outer.quadTo(-2.0, -45.0, 2.0, -46.0 + 2.5 * flick2)
+        outer.quadTo(6.0, -34.0, 10.0, -33.0)
+        outer.quadTo(14.0, -42.0, 20.0, -38.0 - 2.0 * flick)
+        outer.quadTo(19.0, -26.0, 23.0, -23.0)
+        outer.quadTo(33.0, -27.0, 34.0 + 1.5 * flick2, -14.0)
+        outer.quadTo(27.0, -9.0, 29.0, -2.0)
+        outer.quadTo(36.0, 3.0, 32.0 + 2.0 * flick, 15.0)
+        outer.quadTo(25.0, 18.0, 22.0, 24.0)
+        outer.quadTo(10.0, 30.0, 0.0, 28.0)
+        outer.quadTo(-11.0, 30.0, -22.0, 24.0)
+        outer.closeSubpath()
+
+        outer_grad = QLinearGradient(0.0, -46.0, 0.0, 28.0)
+        outer_grad.setColorAt(0.0, QColor("#FFD452"))
+        outer_grad.setColorAt(0.42, QColor("#FF6826"))
+        outer_grad.setColorAt(1.0, QColor("#C62222"))
+        painter.setBrush(outer_grad)
+        painter.drawPath(outer)
+
+        inner = QPainterPath()
+        inner.moveTo(-19.0, 20.0)
+        inner.quadTo(-27.0, 9.0, -28.0 - 1.5 * flick2, -4.0)
+        inner.quadTo(-22.0, -4.0, -22.0, -13.0)
+        inner.quadTo(-25.0, -26.0, -14.0, -32.0 + 1.5 * flick)
+        inner.quadTo(-10.0, -24.0, -5.0, -27.0)
+        inner.quadTo(0.0, -39.0 - 2.0 * flick2, 5.0, -27.0)
+        inner.quadTo(11.0, -25.0, 15.0, -32.0 + 1.5 * flick)
+        inner.quadTo(24.0, -24.0, 23.0, -12.0)
+        inner.quadTo(28.0 + 1.5 * flick, -5.0, 26.0, 9.0)
+        inner.quadTo(21.0, 17.0, 18.0, 21.0)
+        inner.closeSubpath()
+        painter.setBrush(QColor(255, 226, 108, 175))
+        painter.drawPath(inner)
+
+    def _draw_anger_mark(self, painter: QPainter, fiery: bool = False) -> None:
+        mark_pen = QPen(
+            QColor("#FFE066" if fiery else "#F28B82"),
+            1.8,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        painter.setPen(mark_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for sx, sy in ((1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)):
+            p = QPainterPath()
+            p.moveTo(14.5 + sx * 1.4, -20.5 + sy * 4.0)
+            p.quadTo(14.5 + sx * 1.2, -20.5 + sy * 1.2, 14.5 + sx * 4.0, -20.5 + sy * 1.4)
+            painter.drawPath(p)
+
+    def _draw_body(self, painter: QPainter, head_mood: str, body_bulge: str = "none") -> None:
         rect = QRectF(-25.0, -28.0, 50.0, 56.0)
 
         if head_mood in self.MOOD_TINTS:
-            top_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], 0.38)
-            mid_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], 0.12)
+            strength = 0.58 if head_mood in ("rage", "angry", "sad_deep") else 0.38
+            top_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], strength)
+            mid_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], strength * 0.35)
         else:
             top_color = blend_color(self.PRIMARY_LAVENDER, self.ACCENT_SOFT, 0.35)
             mid_color = self.PRIMARY_LAVENDER
@@ -361,7 +653,15 @@ class CompanionRenderer:
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(grad)
-        painter.drawRoundedRect(rect, 23.0, 23.0)
+        if body_bulge in ("left", "right"):
+            bp = QPainterPath()
+            bp.addRoundedRect(rect, 23.0, 23.0)
+            bx = -24.5 if body_bulge == "left" else 24.5
+            bulge = QPainterPath()
+            bulge.addEllipse(QPointF(bx, -1.0), 4.6, 6.6)
+            painter.drawPath(bp.united(bulge))
+        else:
+            painter.drawRoundedRect(rect, 23.0, 23.0)
 
         rim_path = QPainterPath()
         rim_path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 22.5, 22.5)
@@ -421,6 +721,17 @@ class CompanionRenderer:
         ey = -4.0 + pose.gaze_y
 
         painter.setPen(Qt.PenStyle.NoPen)
+        if pose.blush_mode == "soft":
+            painter.setBrush(QColor(242, 155, 178, 130))
+            painter.drawEllipse(QPointF(-12.5, 1.5), 3.4, 2.0)
+            painter.drawEllipse(QPointF(12.5, 1.5), 3.4, 2.0)
+        elif pose.blush_mode == "pinch_left":
+            painter.setBrush(QColor(242, 130, 155, 170))
+            painter.drawEllipse(QPointF(-13.5, 1.0), 4.0, 2.6)
+        elif pose.blush_mode == "pinch_right":
+            painter.setBrush(QColor(242, 130, 155, 170))
+            painter.drawEllipse(QPointF(13.5, 1.0), 4.0, 2.6)
+
         painter.setBrush(self.EYE_PRIMARY)
 
         if pose.blink and pose.eye_mode == "normal":
@@ -500,6 +811,89 @@ class CompanionRenderer:
                 path.moveTo(cx - 3.2, ey - 0.5)
                 path.quadTo(cx, ey + 3.0, cx + 3.2, ey - 0.5)
                 painter.drawPath(path)
+        elif pose.eye_mode == "wince":
+            pen = QPen(self.EYE_PRIMARY, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            lp = QPainterPath()
+            lp.moveTo(ex_l - 3.0, ey - 2.6)
+            lp.lineTo(ex_l + 2.2, ey)
+            lp.lineTo(ex_l - 3.0, ey + 2.6)
+            painter.drawPath(lp)
+            rp = QPainterPath()
+            rp.moveTo(ex_r + 3.0, ey - 2.6)
+            rp.lineTo(ex_r - 2.2, ey)
+            rp.lineTo(ex_r + 3.0, ey + 2.6)
+            painter.drawPath(rp)
+        elif pose.eye_mode == "pinch_squint_l":
+            painter.drawRoundedRect(QRectF(ex_r - 2.6, ey - 2.5, 5.2, 6.2), 2.4, 2.4)
+            pen = QPen(self.EYE_PRIMARY, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            lp = QPainterPath()
+            lp.moveTo(ex_l - 2.8, ey - 2.4)
+            lp.lineTo(ex_l + 2.0, ey)
+            lp.lineTo(ex_l - 2.8, ey + 2.4)
+            painter.drawPath(lp)
+        elif pose.eye_mode == "pinch_squint_r":
+            painter.drawRoundedRect(QRectF(ex_l - 2.6, ey - 2.5, 5.2, 6.2), 2.4, 2.4)
+            pen = QPen(self.EYE_PRIMARY, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            rp = QPainterPath()
+            rp.moveTo(ex_r + 2.8, ey - 2.4)
+            rp.lineTo(ex_r - 2.0, ey)
+            rp.lineTo(ex_r + 2.8, ey + 2.4)
+            painter.drawPath(rp)
+        elif pose.eye_mode == "angry_glare":
+            painter.setBrush(QColor("#FFE5E7"))
+            painter.drawRoundedRect(QRectF(ex_l - 3.0, ey - 1.5, 6.0, 4.8), 1.8, 1.8)
+            painter.drawRoundedRect(QRectF(ex_r - 3.0, ey - 1.5, 6.0, 4.8), 1.8, 1.8)
+            painter.setPen(QPen(QColor("#FF8080"), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(ex_l - 4.0, ey - 5.8), QPointF(ex_l + 3.4, ey - 2.0))
+            painter.drawLine(QPointF(ex_r + 4.0, ey - 5.8), QPointF(ex_r - 3.4, ey - 2.0))
+        elif pose.eye_mode == "rage_glow":
+            painter.setBrush(QColor(255, 210, 90, 125))
+            painter.drawEllipse(QPointF(ex_l, ey + 0.5), 5.2, 4.2)
+            painter.drawEllipse(QPointF(ex_r, ey + 0.5), 5.2, 4.2)
+            painter.setBrush(QColor("#FFF6B3"))
+            for sgn, cx in ((-1.0, ex_l), (1.0, ex_r)):
+                p = QPainterPath()
+                p.moveTo(cx + sgn * 3.8, ey - 2.0)
+                p.lineTo(cx - sgn * 3.4, ey + 0.5)
+                p.lineTo(cx + sgn * 2.8, ey + 2.6)
+                p.closeSubpath()
+                painter.drawPath(p)
+        elif pose.eye_mode == "sad_deep":
+            painter.drawRoundedRect(QRectF(ex_l - 2.5, ey - 1.6, 5.0, 4.6), 2.5, 2.5)
+            painter.drawRoundedRect(QRectF(ex_r - 2.5, ey - 1.6, 5.0, 4.6), 2.5, 2.5)
+            pen = QPen(self.EYE_MUTED, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(ex_l - 3.6, ey - 2.6), QPointF(ex_l + 2.6, ey - 5.4))
+            painter.drawLine(QPointF(ex_r + 3.6, ey - 2.6), QPointF(ex_r - 2.6, ey - 5.4))
+        elif pose.eye_mode == "cry_squint":
+            pen = QPen(self.EYE_PRIMARY, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for sgn, cx in ((-1.0, ex_l), (1.0, ex_r)):
+                p = QPainterPath()
+                p.moveTo(cx + sgn * 3.0, ey - 2.4)
+                p.lineTo(cx - sgn * 2.0, ey)
+                p.lineTo(cx + sgn * 3.0, ey + 2.4)
+                painter.drawPath(p)
+            painter.setPen(QPen(self.EYE_MUTED, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(ex_l - 3.6, ey - 3.8), QPointF(ex_l + 2.4, ey - 6.0))
+            painter.drawLine(QPointF(ex_r + 3.6, ey - 3.8), QPointF(ex_r - 2.4, ey - 6.0))
+
+        # Persistent Tier 2 brow overlay during THINKING / SPEAKING / TAP_REACT
+        if pose.brow_overlay == "angry":
+            painter.setPen(QPen(QColor("#FF8080"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(ex_l - 3.8, ey - 5.6), QPointF(ex_l + 3.2, ey - 2.2))
+            painter.drawLine(QPointF(ex_r + 3.8, ey - 5.6), QPointF(ex_r - 3.2, ey - 2.2))
+        elif pose.brow_overlay == "sad":
+            painter.setPen(QPen(self.EYE_MUTED, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(ex_l - 3.6, ey - 2.8), QPointF(ex_l + 2.4, ey - 5.4))
+            painter.drawLine(QPointF(ex_r + 3.6, ey - 2.8), QPointF(ex_r - 2.4, ey - 5.4))
 
         # Mouth / speaking indicator
         if pose.mouth_mode == "speak":
@@ -536,6 +930,78 @@ class CompanionRenderer:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(self.EYE_MUTED)
             painter.drawEllipse(QPointF(0.0, 3.2), r_w, r_h)
+        elif pose.mouth_mode == "soft_smile":
+            painter.setPen(QPen(self.EYE_PRIMARY, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p = QPainterPath()
+            p.moveTo(-3.0, 2.2)
+            p.quadTo(0.0, 4.8, 3.0, 2.2)
+            painter.drawPath(p)
+        elif pose.mouth_mode == "wavy":
+            painter.setPen(QPen(self.EYE_MUTED, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p = QPainterPath()
+            p.moveTo(-4.0, 3.0)
+            p.quadTo(-2.0, 1.4, 0.0, 3.0)
+            p.quadTo(2.0, 4.6, 4.0, 3.0)
+            painter.drawPath(p)
+        elif pose.mouth_mode == "pinch_o":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.EYE_MUTED)
+            painter.drawEllipse(QPointF(0.0, 3.2), 2.4, 2.0)
+        elif pose.mouth_mode == "grit_frown":
+            painter.setPen(QPen(QColor("#FF9999"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p = QPainterPath()
+            p.moveTo(-4.4, 4.5)
+            p.quadTo(0.0, 0.8, 4.4, 4.5)
+            painter.drawPath(p)
+        elif pose.mouth_mode == "roar":
+            painter.setPen(QPen(QColor("#FFE066"), 1.2))
+            painter.setBrush(QColor("#FF6B4A"))
+            painter.drawRoundedRect(QRectF(-5.5, 0.8, 11.0, 5.2), 2.5, 2.5)
+        elif pose.mouth_mode == "quiver":
+            painter.setPen(QPen(QColor("#8FC1F0"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p = QPainterPath()
+            p.moveTo(-3.8, 4.2)
+            p.quadTo(-1.8, 2.2, 0.0, 3.6)
+            p.quadTo(1.8, 2.2, 3.8, 4.2)
+            painter.drawPath(p)
+        elif pose.mouth_mode == "wail":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#8FC1F0"))
+            painter.drawRoundedRect(QRectF(-4.2, 1.2, 8.4, 4.6), 2.2, 2.2)
+
+        # Tiered tears (independent of accent_mode so overlays work during THINKING/SPEAKING)
+        if pose.tear_level == "light":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.ACCENT_TEAR)
+            painter.drawRoundedRect(QRectF(ex_l - 2.2, ey + 2.4, 4.4, 2.0), 1.0, 1.0)
+            painter.drawRoundedRect(QRectF(ex_r - 2.2, ey + 2.4, 4.4, 2.0), 1.0, 1.0)
+        elif pose.tear_level == "medium":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.ACCENT_TEAR)
+            drop = 2.4 * pose.tear_phase
+            painter.drawRoundedRect(QRectF(ex_l - 1.1, ey + 3.4 + drop, 2.2, 4.4), 1.1, 1.1)
+            painter.drawRoundedRect(QRectF(ex_r - 1.1, ey + 4.2 + ((drop + 1.2) % 2.4), 2.2, 4.4), 1.1, 1.1)
+        elif pose.tear_level == "heavy_trail":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.ACCENT_TEAR)
+            painter.drawRoundedRect(QRectF(ex_l - 2.0, ey + 2.0, 3.6, 8.8), 1.7, 1.7)
+            painter.drawRoundedRect(QRectF(ex_r - 1.4, ey + 2.0, 3.6, 8.8), 1.7, 1.7)
+            d = -1.0 if pose.facing >= 0 else 1.0
+            shift = 6.0 * pose.tear_phase
+            for px, py, rx, ry, alpha in (
+                (d * (25.0 + shift), -7.0, 2.4, 1.7, 220),
+                (d * (32.0 + shift), -11.0, 2.0, 1.4, 185),
+                (d * (29.0 + shift * 0.8), 1.0, 2.2, 1.5, 195),
+                (d * (37.0 + shift * 1.1), -4.0, 1.6, 1.2, 145),
+            ):
+                c = QColor(self.ACCENT_TEAR)
+                c.setAlpha(alpha)
+                painter.setBrush(c)
+                painter.drawEllipse(QPointF(px, py), rx, ry)
 
         # Thinking dots / crying tears
         if pose.accent_mode == "thinking":

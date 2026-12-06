@@ -32,6 +32,7 @@ from sylva.ui.companion_renderer import CompanionRenderer, CompanionState, build
 from sylva.ui.companion_widget import (
     DesktopCompanionWidget,
     ShakeDetector,
+    classify_companion_zone,
     classify_throw,
 )
 from sylva.ui.settings_window import show_settings_window
@@ -597,4 +598,246 @@ def test_companion_sleeps_after_10_min_inactivity_and_wakes_on_activity(
     assert widget._motion_mode == "idle"
     assert widget._state == CompanionState.IDLE
 
+    widget.shutdown()
+
+
+def _send_mouse(widget: DesktopCompanionWidget, ev_type: QMouseEvent.Type, local_pos: QPoint, buttons: Qt.MouseButton) -> None:
+    global_pos = widget.mapToGlobal(local_pos)
+    ev = QMouseEvent(
+        ev_type,
+        local_pos,
+        global_pos,
+        Qt.MouseButton.LeftButton,
+        buttons,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    if ev_type == QMouseEvent.Type.MouseButtonPress:
+        widget.mousePressEvent(ev)
+    elif ev_type == QMouseEvent.Type.MouseMove:
+        widget.mouseMoveEvent(ev)
+    else:
+        widget.mouseReleaseEvent(ev)
+
+
+def test_companion_hitbox_zones_and_bottom_only_drag(qt_app: QApplication) -> None:
+    assert classify_companion_zone(QPoint(48, 25)) == "head"
+    assert classify_companion_zone(QPoint(48, 42)) == "eyes"
+    assert classify_companion_zone(QPoint(28, 44)) == "cheek_left"
+    assert classify_companion_zone(QPoint(68, 44)) == "cheek_right"
+    assert classify_companion_zone(QPoint(48, 48)) == "torso"
+    assert classify_companion_zone(QPoint(48, 60)) == "torso"
+    assert classify_companion_zone(QPoint(48, 72)) == "bottom"
+
+    widget = DesktopCompanionWidget()
+    widget.spawn_at_default(show_now=True)
+    start_pos = widget.pos()
+
+    # Holding & moving on non-bottom zones (head, eyes, cheeks, torso) MUST NOT move widget
+    for pt in (QPoint(48, 26), QPoint(48, 42), QPoint(28, 44), QPoint(68, 44), QPoint(48, 58)):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, pt, Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseMove, pt + QPoint(40, -30), Qt.MouseButton.LeftButton)
+        assert widget._dragging is False
+        assert widget.pos() == start_pos
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, pt + QPoint(40, -30), Qt.MouseButton.NoButton)
+        widget._micro_bubble.dismiss()
+
+    # Reset emotion accumulated during eye/cheek probes, then verify bottom drag DOES move widget
+    widget._reset_emotion()
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 72), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseMove, QPoint(18, 42), Qt.MouseButton.LeftButton)
+    assert widget._dragging is True
+    assert widget.pos() != start_pos
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(18, 42), Qt.MouseButton.NoButton)
+
+    widget.shutdown()
+
+
+def test_companion_anger_two_tier_rage_cooldown_and_shortcut_rules(
+    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sylva.ui import companion_widget as cw
+
+    fake_now = [3000.0]
+    monkeypatch.setattr(cw.time, "monotonic", lambda: fake_now[0])
+
+    widget = DesktopCompanionWidget()
+    widget.spawn_at_default(show_now=True)
+    dpos = widget.default_pos()
+
+    # 3 pokes -> Tier 1 (Kesal); interruptible by shortcut
+    for _ in range(3):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 42), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 42), Qt.MouseButton.NoButton)
+    assert widget._emotion_track == "anger"
+    assert widget._emotion_tier == 1
+    assert widget._state == CompanionState.ANNOYED_T1
+    widget.interrupt_for_shortcut()
+    assert widget._emotion_tier == 0
+    assert widget._state == CompanionState.IDLE
+
+    # Combination rule: poking/pinching during active walk_home does NOT abort walk_home
+    widget._pos_x = float(dpos.x() - 120)
+    widget.move(round(widget._pos_x), round(widget._pos_y))
+    widget._walk_mood = CompanionState.WALK_CALM
+    widget._set_motion("walk_home")
+    for _ in range(7):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(68, 44), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(68, 44), Qt.MouseButton.NoButton)
+    assert widget._motion_mode == "walk_home"
+    assert widget._emotion_tier == 2
+    assert widget._walk_mood == CompanionState.WALK_ANNOYED
+
+    # Tier 2 persists through shortcuts (THINKING/SPEAKING keep angry_t2 overlay) & angry tap text
+    widget.interrupt_for_shortcut()
+    assert widget._emotion_tier == 2
+    assert widget._state == CompanionState.ANGRY_T2
+    thinking_pose = build_pose_for_state(CompanionState.THINKING, elapsed_sec=0.2, emotion_overlay="angry_t2")
+    assert thinking_pose.head_mood == "angry"
+    assert thinking_pose.eye_mode == "angry_glare"
+    assert thinking_pose.blush_mode == "anger_mark"
+    tap_angry_pose = build_pose_for_state(CompanionState.TAP_REACT, elapsed_sec=0.2, emotion_overlay="angry_t2")
+    assert tap_angry_pose.brow_overlay == "angry"
+
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 58), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 58), Qt.MouseButton.NoButton)
+    assert widget._micro_bubble.label.text() in ("APASIH?!", "STOP!", "Lagi gak mood!", "😡")
+    widget._micro_bubble.dismiss()
+
+    # Wait out tap_pause, then +4 cheek pinches while displaced -> RAGE walking home!
+    widget._pos_x = float(dpos.x() - 140)
+    widget.move(round(widget._pos_x), round(widget._pos_y))
+    widget._set_motion("idle")
+    widget._set_state(CompanionState.ANGRY_T2)
+    for _ in range(4):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(28, 44), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(28, 44), Qt.MouseButton.NoButton)
+
+    assert widget._emotion_tier == 3
+    assert widget._motion_mode == "peak_rage"
+    assert widget._peak_phase == "rage_walk"
+    assert widget._state == CompanionState.RAGE
+
+    rage_walk_pose = build_pose_for_state(CompanionState.RAGE, elapsed_sec=0.3, walking=True)
+    assert rage_walk_pose.flame_aura is True
+    assert rage_walk_pose.show_feet is True
+
+    # Cannot be disturbed or petted during RAGE walk, and 10s countdown hasn't started yet
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 25), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 25), Qt.MouseButton.NoButton)
+    widget.interrupt_for_shortcut()
+    assert widget._emotion_tier == 3
+    assert widget._peak_phase == "rage_walk"
+    assert widget._peak_timer == pytest.approx(10.0)
+
+    # Advance ticks until arriving at default -> rage_default starts 10s countdown -> drops to T2
+    for _ in range(120):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._peak_phase == "rage_default":
+            break
+    assert widget._peak_phase == "rage_default"
+    assert (widget.pos() - dpos).manhattanLength() <= 2
+
+    for _ in range(250):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._emotion_tier == 2:
+            break
+    assert widget._emotion_tier == 2
+    assert widget._state == CompanionState.ANGRY_T2
+
+    # Head-pat in Tier 2 speeds up recovery back to Tier 1 -> Normal
+    rem_before = widget._emotion_timer
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 25), Qt.MouseButton.LeftButton)
+    _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 25), Qt.MouseButton.NoButton)
+    assert widget._emotion_timer < rem_before
+
+    for _ in range(600):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._emotion_tier == 0:
+            break
+    assert widget._emotion_tier == 0
+    assert widget._state == CompanionState.IDLE
+
+    widget._micro_bubble.dismiss()
+    widget.shutdown()
+
+
+def test_companion_sad_two_tier_nearest_edge_hide_and_medium_cry(
+    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sylva.ui import companion_widget as cw
+
+    fake_now = [4000.0]
+    monkeypatch.setattr(cw.time, "monotonic", lambda: fake_now[0])
+
+    widget = DesktopCompanionWidget()
+    geom = widget._screen_geom()
+    dpos = widget.default_pos()
+
+    # Place near left half of screen -> nearest hide edge should be 'left'
+    widget._pos_x = float(geom.left() + 180)
+    widget._pos_y = float(dpos.y())
+    widget.move(round(widget._pos_x), round(widget._pos_y))
+    widget.show()
+
+    # Trigger Sad Tier 1 via disturbance on sad track, then escalate +8 more disturbances -> Peak
+    widget._apply_disturbance(3, preferred_track="sad")
+    assert widget._emotion_track == "sad"
+    assert widget._emotion_tier == 1
+    assert widget._state == CompanionState.SAD_T1
+
+    # Disturbing while sad keeps her on sad track and reaches Tier 2 -> Peak
+    for _ in range(4):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(68, 44), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(68, 44), Qt.MouseButton.NoButton)
+    assert widget._emotion_track == "sad"
+    assert widget._emotion_tier == 2
+    assert widget._state == CompanionState.SAD_T2
+
+    # Tier 2 sad persists through shortcut (and snaps to default_pos near right edge)
+    widget.interrupt_for_shortcut()
+    assert widget._emotion_tier == 2
+    assert widget._state == CompanionState.SAD_T2
+    speak_pose = build_pose_for_state(CompanionState.SPEAKING, elapsed_sec=0.2, emotion_overlay="sad_t2")
+    assert speak_pose.head_mood == "sad_deep"
+    assert speak_pose.eye_mode == "sad_deep"
+    assert speak_pose.tear_level == "medium"
+    tap_sad_pose = build_pose_for_state(CompanionState.TAP_REACT, elapsed_sec=0.2, emotion_overlay="sad_t2")
+    assert tap_sad_pose.brow_overlay == "sad"
+
+    # Place back near left half before pushing to Sad Peak -> runs to nearest 'left' edge
+    widget._pos_x = float(geom.left() + 180)
+    widget._pos_y = float(dpos.y())
+    widget.move(round(widget._pos_x), round(widget._pos_y))
+    for _ in range(4):
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonPress, QPoint(48, 42), Qt.MouseButton.LeftButton)
+        _send_mouse(widget, QMouseEvent.Type.MouseButtonRelease, QPoint(48, 42), Qt.MouseButton.NoButton)
+    assert widget._emotion_tier == 3
+    assert widget._motion_mode == "peak_sad"
+    assert widget._peak_phase == "sad_run_hide"
+    assert widget._sad_hide_edge == "left"
+    assert widget._state == CompanionState.CRY_LOUD
+
+    cry_run_pose = build_pose_for_state(CompanionState.CRY_LOUD, elapsed_sec=0.3, walking=True)
+    assert cry_run_pose.tear_level == "heavy_trail"
+    assert cry_run_pose.show_feet is True
+
+    # Run to edge -> hide 5s (sad_hide) -> walk medium home (sad_walk_medium) -> 10s at default -> Sad T2
+    seen_phases: list[str] = [widget._peak_phase]
+    for _ in range(1200):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._peak_phase and widget._peak_phase != seen_phases[-1]:
+            seen_phases.append(widget._peak_phase)
+        if widget._emotion_tier == 2:
+            break
+
+    assert seen_phases == ["sad_run_hide", "sad_hide", "sad_walk_medium", "sad_medium_default"]
+    assert widget._emotion_tier == 2
+    assert widget._state == CompanionState.SAD_T2
+    assert (widget.pos() - dpos).manhattanLength() <= 2
+
+    widget._micro_bubble.dismiss()
     widget.shutdown()

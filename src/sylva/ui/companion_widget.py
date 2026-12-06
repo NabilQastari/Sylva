@@ -39,6 +39,18 @@ OFFSCREEN_PAUSE_SEC = 1.45
 IDLE_PLAY_MIN_SEC = 120.0
 IDLE_PLAY_MAX_SEC = 210.0
 SLEEP_AFTER_SEC = 600.0
+EMOTION_T1_POINTS = 3
+EMOTION_T2_POINTS = 7
+EMOTION_PEAK_POINTS = 11
+EMOTION_T1_DECAY_SEC = 10.0
+EMOTION_T2_DECAY_SEC = 15.0
+EMOTION_PAT_REDUCE_T2_SEC = 4.0
+EMOTION_PAT_REDUCE_T1_SEC = 3.5
+RAGE_DEFAULT_COOLDOWN_SEC = 10.0
+SAD_HIDE_SEC = 5.0
+SAD_MEDIUM_DEFAULT_SEC = 10.0
+ZONE_REACT_DURATION_SEC = 0.48
+PAT_RUB_STEP_PX = 26.0
 IDLE_PLAY_ACTS = (
     "wander_stroll",
     "happy_bounce",
@@ -55,6 +67,28 @@ IDLE_CHATTER_LINES = (
     "Hitung-hitung piksel dulu...",
     "Mode siaga tetap aktif.",
 )
+
+
+def classify_companion_zone(pos: QPoint) -> str:
+    """Classify local 96x96 point into 'head' | 'eyes' | 'cheek_left' | 'cheek_right' | 'torso' | 'bottom'."""
+    x, y = pos.x(), pos.y()
+    if y < 35:
+        return "head"
+    if y <= 47:
+        if x < 35:
+            return "cheek_left"
+        if x > 61:
+            return "cheek_right"
+        return "eyes"
+    if y <= 55:
+        if x < 36:
+            return "cheek_left"
+        if x > 60:
+            return "cheek_right"
+        return "torso"
+    if y < 66:
+        return "torso"
+    return "bottom"
 
 
 def compute_default_companion_pos(
@@ -163,7 +197,8 @@ class DesktopCompanionWidget(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
 
         self._renderer = CompanionRenderer()
         self._state = CompanionState.IDLE
@@ -203,13 +238,28 @@ class DesktopCompanionWidget(QWidget):
         self._woke_from_sleep_on_press = False
         self._idle_chatter_bubble_active = False
 
-        # Drag / velocity tracking
+        # Drag / velocity & zone interaction tracking
         self._pressing = False
         self._dragging = False
+        self._press_zone = "bottom"
         self._press_global = QPoint()
         self._drag_offset = QPoint()
         self._drag_history: deque[tuple[float, QPoint]] = deque(maxlen=16)
         self._shake_detector = ShakeDetector()
+        self._pat_last_pos = QPoint()
+        self._pat_accum_dist = 0.0
+        self._pat_did_rub = False
+
+        # Two-tier + peak emotion state
+        self._emotion_track = "none"  # none, anger, sad
+        self._emotion_tier = 0  # 0=normal, 1=kesal/sedih, 2=marah/sangat sedih, 3=peak
+        self._emotion_points = 0
+        self._emotion_timer = 0.0
+        self._peak_phase = ""
+        self._peak_timer = 0.0
+        self._sad_hide_edge = "right"
+        self._zone_react_state: CompanionState | None = None
+        self._zone_react_until = 0.0
 
         # Throw / gravity physics state
         self._throw_dir = "left"
@@ -319,6 +369,236 @@ class DesktopCompanionWidget(QWidget):
         except Exception:
             return False
 
+    def _resting_state(self) -> CompanionState:
+        """Return the base resting state corresponding to current emotion track & tier."""
+        if self._emotion_tier == 1:
+            return CompanionState.SAD_T1 if self._emotion_track == "sad" else CompanionState.ANNOYED_T1
+        if self._emotion_tier == 2:
+            return CompanionState.SAD_T2 if self._emotion_track == "sad" else CompanionState.ANGRY_T2
+        return CompanionState.IDLE
+
+    def _reset_emotion(self) -> None:
+        self._emotion_track = "none"
+        self._emotion_tier = 0
+        self._emotion_points = 0
+        self._emotion_timer = 0.0
+        self._peak_phase = ""
+        self._peak_timer = 0.0
+        self._zone_react_state = None
+
+    def _trigger_zone_react(self, state: CompanionState, duration_sec: float = ZONE_REACT_DURATION_SEC) -> None:
+        self._zone_react_state = state
+        self._zone_react_until = time.monotonic() + duration_sec
+        self.update()
+
+    def _pick_tap_message(self) -> str:
+        if self._emotion_tier == 1 and self._emotion_track == "anger":
+            pool = ("Apaan sih?", "Jangan iseng dong.", "Hmm...", "Awas ya.")
+        elif self._emotion_tier >= 2 and self._emotion_track == "anger":
+            pool = ("APASIH?!", "STOP!", "Lagi gak mood!", "😡")
+        elif self._emotion_tier == 1 and self._emotion_track == "sad":
+            pool = ("Hiks...", "Kenapa gitu sih...", "Jangan ganggu dulu...")
+        elif self._emotion_tier >= 2 and self._emotion_track == "sad":
+            pool = ("Jahat...", "Jangan sentuh dulu...", "Hiks... 🥺", "Pergi sana...")
+        else:
+            pool = ("Siap", "Ada yang perlu dicek?", "Tekan shortcut untuk analisis")
+        return pool[self._tap_counter % len(pool)]
+
+    def _apply_disturbance(self, points: int, preferred_track: str = "anger") -> None:
+        """Escalate emotion points without interrupting active cycle; enter Peak at >= 11 pts."""
+        if self._emotion_tier == 3:
+            return
+
+        if self._emotion_track == "sad":
+            track = "sad"
+        elif self._emotion_track == "anger":
+            track = "anger"
+        else:
+            track = preferred_track
+
+        self._emotion_track = track
+        self._emotion_points = max(0, self._emotion_points + points)
+
+        if self._emotion_points >= EMOTION_PEAK_POINTS:
+            if track == "sad":
+                self._start_sad_peak()
+            else:
+                self._start_rage_peak()
+            return
+
+        if self._emotion_points >= EMOTION_T2_POINTS:
+            self._emotion_tier = 2
+            self._emotion_timer = EMOTION_T2_DECAY_SEC
+        elif self._emotion_points >= EMOTION_T1_POINTS:
+            self._emotion_tier = 1
+            self._emotion_timer = EMOTION_T1_DECAY_SEC
+        else:
+            self._emotion_tier = 0
+            self._emotion_timer = 0.0
+
+        if self._motion_mode == "idle":
+            self._set_state(self._resting_state())
+        elif self._motion_mode == "walk_home" and track == "anger" and self._emotion_tier >= 2:
+            self._walk_mood = CompanionState.WALK_ANNOYED
+
+    def _start_rage_peak(self) -> None:
+        geom = self._screen_geom()
+        dpos = self.default_pos()
+        self._emotion_track = "anger"
+        self._emotion_tier = 3
+        self._emotion_points = EMOTION_PEAK_POINTS
+        self._emotion_timer = 0.0
+        self._pressing = False
+        self._dragging = False
+        self._zone_react_state = None
+        self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._idle_chatter_bubble_active = False
+        clamped = self._clamp_to_screen(self.pos(), geom)
+        self._pos_x = float(clamped.x())
+        self._pos_y = float(clamped.y())
+        self.move(clamped)
+        self._set_state(CompanionState.RAGE)
+        self._micro_bubble.show_message(
+            random.choice(("GRRR!!", "AWAS!!", "😡🔥")),
+            self.visual_anchor_rect(),
+            duration_ms=1500,
+        )
+        if (self.pos() - dpos).manhattanLength() > 4:
+            self._peak_phase = "rage_walk"
+            self._peak_timer = RAGE_DEFAULT_COOLDOWN_SEC
+        else:
+            self._peak_phase = "rage_default"
+            self._peak_timer = RAGE_DEFAULT_COOLDOWN_SEC
+        self._set_motion("peak_rage")
+
+    def _start_sad_peak(self) -> None:
+        geom = self._screen_geom()
+        dpos = self.default_pos()
+        self._emotion_track = "sad"
+        self._emotion_tier = 3
+        self._emotion_points = EMOTION_PEAK_POINTS
+        self._emotion_timer = 0.0
+        self._pressing = False
+        self._dragging = False
+        self._zone_react_state = None
+        self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._idle_chatter_bubble_active = False
+        clamped = self._clamp_to_screen(self.pos(), geom)
+        self._pos_x = float(clamped.x())
+        self._pos_y = float(clamped.y())
+        self.move(clamped)
+
+        center_x = self._pos_x + self.width() / 2.0
+        dist_left = abs(center_x - geom.left())
+        dist_right = abs(geom.right() - center_x)
+        self._sad_hide_edge = "left" if dist_left <= dist_right else "right"
+        edge_x = (
+            float(geom.left() + 8)
+            if self._sad_hide_edge == "left"
+            else float(geom.right() - self.width() - 8 + 1)
+        )
+        self._idle_play_target = QPoint(round(edge_x), dpos.y())
+        self._peak_phase = "sad_run_hide"
+        self._peak_timer = SAD_HIDE_SEC
+        self._set_state(CompanionState.CRY_LOUD)
+        self._set_motion("peak_sad")
+        self._micro_bubble.show_message(
+            random.choice(("Huaaa... 😭", "Jahat!!", "Hiks... 🥺")),
+            self.visual_anchor_rect(),
+            duration_ms=1500,
+        )
+
+    def _perform_head_pat(self) -> None:
+        """Handle petting on head zone: happy reaction + faster emotion recovery in Tier 1/2."""
+        if self._emotion_tier == 3:
+            return
+        self._trigger_zone_react(CompanionState.HEAD_PAT, duration_sec=0.55)
+        if self._emotion_tier == 2:
+            self._emotion_timer -= EMOTION_PAT_REDUCE_T2_SEC
+            if self._emotion_timer <= 0.0:
+                self._emotion_tier = 1
+                self._emotion_points = 4
+                self._emotion_timer = EMOTION_T1_DECAY_SEC
+                if self._motion_mode == "idle":
+                    self._set_state(self._resting_state())
+            self._micro_bubble.show_message(
+                "Hmm..." if self._emotion_tier == 2 else "Lumayan...",
+                self.visual_anchor_rect(),
+                duration_ms=1100,
+            )
+        elif self._emotion_tier == 1:
+            self._emotion_timer -= EMOTION_PAT_REDUCE_T1_SEC
+            if self._emotion_timer <= 0.0:
+                self._reset_emotion()
+                if self._motion_mode == "idle":
+                    self._set_state(CompanionState.IDLE)
+            self._micro_bubble.show_message("Oke, maafin...", self.visual_anchor_rect(), duration_ms=1100)
+        else:
+            self._micro_bubble.show_message(
+                random.choice(("Hehe~", "Nyaman...", "Makasih~")),
+                self.visual_anchor_rect(),
+                duration_ms=1100,
+            )
+
+    def _handle_eye_poke(self) -> None:
+        if self._emotion_tier == 3:
+            return
+        self._trigger_zone_react(CompanionState.EYE_POKE, duration_sec=0.48)
+        self._apply_disturbance(1, preferred_track="anger")
+        if self._emotion_tier < 3:
+            self._micro_bubble.show_message(
+                "Aduh!" if self._emotion_tier == 0 else self._pick_tap_message(),
+                self.visual_anchor_rect(),
+                duration_ms=1200,
+            )
+
+    def _handle_cheek_pinch(self, side: str) -> None:
+        if self._emotion_tier == 3:
+            return
+        react = CompanionState.CHEEK_PINCH_L if side == "left" else CompanionState.CHEEK_PINCH_R
+        self._trigger_zone_react(react, duration_sec=0.50)
+        self._apply_disturbance(1, preferred_track="anger")
+        if self._emotion_tier < 3:
+            msg = "Pipiku..." if self._emotion_tier == 0 else self._pick_tap_message()
+            self._micro_bubble.show_message(msg, self.visual_anchor_rect(), duration_ms=1200)
+
+    def _handle_torso_tap(self) -> None:
+        if self._emotion_tier == 3:
+            return
+        self._output_bubble.dismiss()
+        self._tap_counter += 1
+        if self._woke_from_sleep_on_press:
+            self._woke_from_sleep_on_press = False
+            msg = "Mmm... sudah bangun! Siap bantu."
+        else:
+            msg = self._pick_tap_message()
+        if self._motion_mode == "idle":
+            self._set_state(CompanionState.TAP_REACT)
+            self._set_motion("tap_pause")
+        else:
+            self._trigger_zone_react(CompanionState.TAP_REACT, duration_sec=0.55)
+        self._micro_bubble.show_message(msg, self.visual_anchor_rect(), duration_ms=1500)
+
+    def _step_emotion_timers(self, dt: float) -> None:
+        if self._emotion_tier == 2:
+            self._emotion_timer -= dt
+            if self._emotion_timer <= 0.0:
+                self._emotion_tier = 1
+                self._emotion_points = 4
+                self._emotion_timer = EMOTION_T1_DECAY_SEC
+                if self._motion_mode == "idle":
+                    self._set_state(self._resting_state())
+        elif self._emotion_tier == 1:
+            self._emotion_timer -= dt
+            if self._emotion_timer <= 0.0:
+                self._reset_emotion()
+                if self._motion_mode == "idle":
+                    self._set_state(CompanionState.IDLE)
+
     def _set_state(self, new_state: CompanionState) -> None:
         if self._state != new_state:
             self._state = new_state
@@ -360,7 +640,14 @@ class DesktopCompanionWidget(QWidget):
     def interrupt_for_shortcut(self) -> None:
         """Cancel any off-screen/return animation and snap cleanly to default position."""
         self.reset_idle_play_timer()
+        if self._emotion_tier == 1:
+            self._reset_emotion()
+        elif self._emotion_tier == 3:
+            # Peak cycles (Rage / Crying-Hide) cannot be interrupted by shortcuts
+            return
+
         if self._motion_mode == "idle" and self.pos() == self.default_pos():
+            self._set_state(self._resting_state())
             return
         self._pressing = False
         self._dragging = False
@@ -372,6 +659,7 @@ class DesktopCompanionWidget(QWidget):
         self._returning_from_idle_play = False
         self._sleep_on_home = False
         self._idle_chatter_bubble_active = False
+        self._zone_react_state = None
         self._micro_bubble.dismiss()
         pos = self.default_pos()
         self._pos_x = float(pos.x())
@@ -379,7 +667,7 @@ class DesktopCompanionWidget(QWidget):
         self.move(pos)
         self._motion_mode = "idle"
         self._linger_elapsed = 0.0
-        self._set_state(CompanionState.IDLE)
+        self._set_state(self._resting_state())
         self.show()
         self.raise_()
         self.reposition_anchored_windows()
@@ -390,12 +678,13 @@ class DesktopCompanionWidget(QWidget):
             self.interrupt_for_shortcut()
             self._output_bubble.dismiss()
             self._micro_bubble.dismiss()
-            self._set_state(CompanionState.THINKING)
+            if self._emotion_tier < 3:
+                self._set_state(CompanionState.THINKING)
             self._thinking_bubble.show_thinking(self.visual_anchor_rect(), label=label)
         else:
             self._thinking_bubble.dismiss()
             if self._state == CompanionState.THINKING:
-                self._set_state(CompanionState.IDLE)
+                self._set_state(self._resting_state())
 
     def show_output_bubble(
         self,
@@ -414,7 +703,8 @@ class DesktopCompanionWidget(QWidget):
         self.interrupt_for_shortcut()
         self._thinking_bubble.dismiss()
         self._micro_bubble.dismiss()
-        self._set_state(CompanionState.SPEAKING)
+        if self._emotion_tier < 3:
+            self._set_state(CompanionState.SPEAKING)
         self._output_bubble.show_output(
             title=title,
             summary=summary,
@@ -432,7 +722,7 @@ class DesktopCompanionWidget(QWidget):
 
     def _finish_speaking_pose(self) -> None:
         if self._state == CompanionState.SPEAKING and self._motion_mode == "idle":
-            self._set_state(CompanionState.IDLE)
+            self._set_state(self._resting_state())
 
     def open_prompt_bubble(self, mode: OperatingMode, on_submit: Callable[[str], None]) -> CompanionPromptBubble:
         """Open the anchored Quick Prompt input bubble next to the companion."""
@@ -456,10 +746,12 @@ class DesktopCompanionWidget(QWidget):
         chat_window.visibility_changed.connect(self._on_chat_visibility_changed)
 
     def _on_chat_busy_changed(self, busy: bool) -> None:
+        if self._emotion_tier == 3:
+            return
         if busy:
             self._set_state(CompanionState.THINKING)
         elif self._state == CompanionState.THINKING:
-            self._set_state(CompanionState.IDLE)
+            self._set_state(self._resting_state())
 
     def _on_chat_visibility_changed(self, visible: bool) -> None:
         self.reset_idle_play_timer()
@@ -534,7 +826,7 @@ class DesktopCompanionWidget(QWidget):
             self._vel_y = 60.0
             self._landing_squash = 0.0
             drop_dist = float(ground_y) - self._pos_y
-            self._set_state(CompanionState.SURPRISED if drop_dist > 85.0 else CompanionState.IDLE)
+            self._set_state(CompanionState.SURPRISED if drop_dist > 85.0 else self._resting_state())
             self._set_motion("gravity_drop")
         else:
             self._pos_y = float(ground_y)
@@ -542,17 +834,26 @@ class DesktopCompanionWidget(QWidget):
             self.reposition_anchored_windows()
             self._linger_elapsed = 0.0
             self._walk_mood = CompanionState.WALK_CALM
-            self._set_state(CompanionState.IDLE)
+            self._set_state(self._resting_state())
             self._set_motion("idle")
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._emotion_tier == 3:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                event.accept()
+                return
+
             self._pressing = True
             self._dragging = False
+            self._press_zone = classify_companion_zone(event.position().toPoint())
             self._press_global = event.globalPosition().toPoint()
             self._drag_offset = self._press_global - self.frameGeometry().topLeft()
             self._drag_history.clear()
             self._drag_history.append((time.monotonic(), self._press_global))
+            self._pat_last_pos = self._press_global
+            self._pat_accum_dist = 0.0
+            self._pat_did_rub = False
             self._shake_detector.reset()
             self._linger_elapsed = 0.0
             self._woke_from_sleep_on_press = self._motion_mode == "sleeping"
@@ -567,17 +868,49 @@ class DesktopCompanionWidget(QWidget):
             self._landing_squash = 0.0
             self._vel_x = 0.0
             self._vel_y = 0.0
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            if self._press_zone == "bottom":
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            else:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if not self._pressing or not (event.buttons() & Qt.MouseButton.LeftButton):
+            if self._emotion_tier == 3:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                hover_zone = classify_companion_zone(event.position().toPoint())
+                self.setCursor(
+                    Qt.CursorShape.OpenHandCursor
+                    if hover_zone == "bottom"
+                    else Qt.CursorShape.PointingHandCursor
+                )
             super().mouseMoveEvent(event)
             return
 
+        if self._emotion_tier == 3:
+            event.accept()
+            return
+
         gpos = event.globalPosition().toPoint()
+        if self._press_zone == "head":
+            delta = (gpos - self._pat_last_pos).manhattanLength()
+            self._pat_last_pos = gpos
+            self._pat_accum_dist += float(delta)
+            if self._pat_accum_dist >= PAT_RUB_STEP_PX:
+                self._pat_accum_dist = 0.0
+                self._pat_did_rub = True
+                self._perform_head_pat()
+            event.accept()
+            return
+
+        if self._press_zone != "bottom":
+            # Only bottom body zone can drag/move the character
+            event.accept()
+            return
+
         if not self._dragging and (gpos - self._press_global).manhattanLength() >= TAP_DISTANCE_PX:
             self._dragging = True
             self._set_motion("dragging")
@@ -604,25 +937,40 @@ class DesktopCompanionWidget(QWidget):
             return
 
         self._pressing = False
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        hover_zone = classify_companion_zone(event.position().toPoint())
+        self.setCursor(
+            Qt.CursorShape.ArrowCursor
+            if self._emotion_tier == 3
+            else (Qt.CursorShape.OpenHandCursor if hover_zone == "bottom" else Qt.CursorShape.PointingHandCursor)
+        )
+
+        if self._emotion_tier == 3:
+            self._dragging = False
+            self._woke_from_sleep_on_press = False
+            event.accept()
+            return
 
         if not self._dragging:
-            self._output_bubble.dismiss()
-            self._tap_counter += 1
-            if self._woke_from_sleep_on_press:
+            zone = self._press_zone
+            if zone == "head":
+                if not self._pat_did_rub:
+                    self._perform_head_pat()
                 self._woke_from_sleep_on_press = False
-                msg = "Mmm... sudah bangun! Siap bantu."
+            elif zone == "eyes":
+                self._woke_from_sleep_on_press = False
+                self._handle_eye_poke()
+            elif zone == "cheek_left":
+                self._woke_from_sleep_on_press = False
+                self._handle_cheek_pinch("left")
+            elif zone == "cheek_right":
+                self._woke_from_sleep_on_press = False
+                self._handle_cheek_pinch("right")
             else:
-                notes = ("Siap", "Ada yang perlu dicek?", "Tekan shortcut untuk analisis")
-                msg = notes[self._tap_counter % len(notes)]
-            self._set_state(CompanionState.TAP_REACT)
-            self._set_motion("tap_pause")
-            self._micro_bubble.show_message(msg, self.visual_anchor_rect(), duration_ms=1500)
+                self._handle_torso_tap()
             event.accept()
             return
 
         self._woke_from_sleep_on_press = False
-
         self._dragging = False
         now = time.monotonic()
         vx, vy = self._compute_drag_velocity(now)
@@ -631,10 +979,16 @@ class DesktopCompanionWidget(QWidget):
 
         # If shaken dizzy or crying, rest at current/ground spot before returning
         if self._state in (CompanionState.DIZZY, CompanionState.CRYING):
+            was_crying = self._state == CompanionState.CRYING
             clamped = self._clamp_to_screen(self.pos(), geom)
             self._pos_x, self._pos_y = float(clamped.x()), float(clamped.y())
             self.move(clamped)
             self.reposition_anchored_windows()
+            if was_crying:
+                self._apply_disturbance(3, preferred_track="sad")
+                if self._emotion_tier == 3:
+                    event.accept()
+                    return
             self._set_motion("cooldown_rest")
             event.accept()
             return
@@ -666,9 +1020,13 @@ class DesktopCompanionWidget(QWidget):
         geom = self._screen_geom()
         dpos = self.default_pos()
 
+        self._step_emotion_timers(dt)
+        if self._zone_react_state is not None and now >= self._zone_react_until:
+            self._zone_react_state = None
+
         if self._motion_mode == "tap_pause":
             if now - self._phase_started_at >= 0.70:
-                self._set_state(CompanionState.IDLE)
+                self._set_state(self._resting_state())
                 self._set_motion("idle")
 
         elif self._motion_mode == "cooldown_rest":
@@ -698,7 +1056,7 @@ class DesktopCompanionWidget(QWidget):
                 self._landing_squash = 0.0
                 self._linger_elapsed = 0.0
                 self._walk_mood = CompanionState.WALK_CALM
-                self._set_state(CompanionState.IDLE)
+                self._set_state(self._resting_state())
                 self._set_motion("idle")
 
         elif self._motion_mode == "idle":
@@ -706,15 +1064,25 @@ class DesktopCompanionWidget(QWidget):
             if self.has_blocking_ui() or self._is_idle_play_suppressed():
                 self._linger_elapsed = 0.0
                 self.reset_idle_play_timer(reset_user_inactivity=True)
-            elif displaced and self._state == CompanionState.IDLE:
+            elif displaced and self._state in (
+                CompanionState.IDLE,
+                CompanionState.ANNOYED_T1,
+                CompanionState.ANGRY_T2,
+                CompanionState.SAD_T1,
+                CompanionState.SAD_T2,
+            ):
                 self._linger_elapsed += dt
                 self._inactivity_elapsed = 0.0
                 self._user_inactivity_elapsed = 0.0
                 if self._linger_elapsed >= LINGER_BEFORE_WALK_SEC:
                     self._linger_elapsed = 0.0
-                    self._walk_mood = CompanionState.WALK_CALM
+                    self._walk_mood = (
+                        CompanionState.WALK_ANNOYED
+                        if (self._emotion_track == "anger" and self._emotion_tier >= 1)
+                        else CompanionState.WALK_CALM
+                    )
                     self._set_motion("walk_home")
-            elif self.isVisible() and self._state == CompanionState.IDLE:
+            elif self.isVisible() and self._emotion_tier == 0 and self._state == CompanionState.IDLE:
                 self._user_inactivity_elapsed += dt
                 if self._sleep_enabled and self._user_inactivity_elapsed >= self._sleep_after_seconds:
                     self._enter_sleep()
@@ -729,15 +1097,26 @@ class DesktopCompanionWidget(QWidget):
                 or not self.isVisible()
                 or self.has_blocking_ui()
                 or self._is_idle_play_suppressed()
+                or self._emotion_tier > 0
             ):
                 self._wake_from_sleep()
+
+        elif self._motion_mode == "peak_rage":
+            self._step_peak_rage(dt, dpos)
+
+        elif self._motion_mode == "peak_sad":
+            self._step_peak_sad(dt, geom, dpos)
 
         elif self._motion_mode.startswith("idle_"):
             self._step_idle_play(now, dt, geom, dpos)
 
         elif self._motion_mode == "walk_home":
-            if self.has_blocking_ui() and self._walk_mood == CompanionState.WALK_CALM:
-                self._set_state(CompanionState.IDLE)
+            if (
+                self.has_blocking_ui()
+                and self._walk_mood == CompanionState.WALK_CALM
+                and self._emotion_tier == 0
+            ):
+                self._set_state(self._resting_state())
                 self._set_motion("idle")
             else:
                 self._step_walk_home(dt, dpos)
@@ -1082,13 +1461,86 @@ class DesktopCompanionWidget(QWidget):
             if (
                 should_sleep
                 and self._sleep_enabled
+                and self._emotion_tier == 0
                 and not self._is_idle_play_suppressed()
                 and not self.has_blocking_ui()
             ):
                 self._enter_sleep()
             else:
-                self._set_state(CompanionState.IDLE)
+                self._set_state(self._resting_state())
                 self._set_motion("idle")
+
+    def _step_peak_rage(self, dt: float, dpos: QPoint) -> None:
+        """Walk home on fire (if displaced), then burn 10s at default before cooling to Anger Tier 2."""
+        if self._peak_phase == "rage_walk":
+            if self._step_walk_to(dt, dpos, speed=125.0, state=CompanionState.RAGE):
+                self._facing = 1
+                self._peak_phase = "rage_default"
+                self._peak_timer = RAGE_DEFAULT_COOLDOWN_SEC
+            return
+
+        # rage_default: 10s countdown starts only once at default_pos
+        self._set_state(CompanionState.RAGE)
+        self._peak_timer -= dt
+        if self._peak_timer <= 0.0:
+            self._peak_phase = ""
+            self._emotion_track = "anger"
+            self._emotion_tier = 2
+            self._emotion_points = 8
+            self._emotion_timer = EMOTION_T2_DECAY_SEC
+            self.reset_idle_play_timer(reset_user_inactivity=True)
+            self._set_state(CompanionState.ANGRY_T2)
+            self._set_motion("idle")
+
+    def _step_peak_sad(self, dt: float, geom: QRect, dpos: QPoint) -> None:
+        """Run crying loudly to nearest edge -> hide 5s -> walk crying medium -> 10s at default -> Sad T2."""
+        if self._peak_phase == "sad_run_hide":
+            if self._step_walk_to(dt, self._idle_play_target, speed=185.0, state=CompanionState.CRY_LOUD):
+                self._peek_edge = self._sad_hide_edge
+                if self._sad_hide_edge == "left":
+                    self._pos_x = float(geom.left() - 24)
+                    self._facing = 1
+                else:
+                    self._pos_x = float(geom.right() - self.width() + 24)
+                    self._facing = -1
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._peak_phase = "sad_hide"
+                self._peak_timer = SAD_HIDE_SEC
+                self._set_state(CompanionState.CRY_LOUD)
+            return
+
+        if self._peak_phase == "sad_hide":
+            self._set_state(CompanionState.CRY_LOUD)
+            self._peak_timer -= dt
+            if self._peak_timer <= 0.0:
+                if self._sad_hide_edge == "left":
+                    self._pos_x = float(geom.left() + 8)
+                else:
+                    self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                self.move(round(self._pos_x), round(self._pos_y))
+                self._peak_phase = "sad_walk_medium"
+                self._set_state(CompanionState.CRY_MEDIUM)
+            return
+
+        if self._peak_phase == "sad_walk_medium":
+            if self._step_walk_to(dt, dpos, speed=85.0, state=CompanionState.CRY_MEDIUM):
+                self._facing = 1
+                self._peak_phase = "sad_medium_default"
+                self._peak_timer = SAD_MEDIUM_DEFAULT_SEC
+            return
+
+        # sad_medium_default: 10s countdown at default before dropping to Sad Tier 2
+        self._set_state(CompanionState.CRY_MEDIUM)
+        self._peak_timer -= dt
+        if self._peak_timer <= 0.0:
+            self._peak_phase = ""
+            self._emotion_track = "sad"
+            self._emotion_tier = 2
+            self._emotion_points = 8
+            self._emotion_timer = EMOTION_T2_DECAY_SEC
+            self.reset_idle_play_timer(reset_user_inactivity=True)
+            self._set_state(CompanionState.SAD_T2)
+            self._set_motion("idle")
 
     def _step_throw_fly(self, dt: float, geom: QRect) -> None:
         # Smooth projectile arc with subtle gravity for left/right/up throws
@@ -1112,6 +1564,9 @@ class DesktopCompanionWidget(QWidget):
             self._set_motion("offscreen_pause")
 
     def _begin_edge_recovery(self, geom: QRect, dpos: QPoint) -> None:
+        self._apply_disturbance(2, preferred_track="anger")
+        if self._emotion_tier == 3:
+            return
         if self._throw_dir in ("left", "right"):
             self._peek_edge = self._throw_dir
             self._pos_y = float(max(geom.top() + 32, min(round(self._pos_y), geom.bottom() - self.height() - 24)))
@@ -1147,10 +1602,20 @@ class DesktopCompanionWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         now = time.monotonic()
+        display_state = self._state
         elapsed = now - self._state_started_at
+        if self._zone_react_state is not None and now < self._zone_react_until:
+            display_state = self._zone_react_state
+            elapsed = max(0.0, ZONE_REACT_DURATION_SEC - (self._zone_react_until - now))
 
         gaze_x, gaze_y = 0.0, 0.0
-        if self._state in (CompanionState.IDLE, CompanionState.SPEAKING):
+        if display_state in (
+            CompanionState.IDLE,
+            CompanionState.SPEAKING,
+            CompanionState.ANNOYED_T1,
+            CompanionState.ANGRY_T2,
+            CompanionState.SAD_T1,
+        ):
             cursor = QCursor.pos()
             center = self.frameGeometry().center()
             dx = cursor.x() - center.x()
@@ -1160,14 +1625,33 @@ class DesktopCompanionWidget(QWidget):
                 gaze_x = max(-2.8, min(2.8, (dx / max(120.0, dist)) * 3.0))
                 gaze_y = max(-2.0, min(2.0, (dy / max(120.0, dist)) * 2.2))
 
+        is_walking = self._motion_mode in (
+            "walk_home",
+            "idle_wander_walk",
+            "idle_peek_walk_out",
+        ) or self._peak_phase in ("rage_walk", "sad_run_hide", "sad_walk_medium")
+
+        overlay = "none"
+        if self._emotion_tier == 2 and display_state in (
+            CompanionState.IDLE,
+            CompanionState.THINKING,
+            CompanionState.SPEAKING,
+            CompanionState.TAP_REACT,
+            CompanionState.WALK_CALM,
+            CompanionState.WALK_ANNOYED,
+        ):
+            overlay = "angry_t2" if self._emotion_track == "anger" else ("sad_t2" if self._emotion_track == "sad" else "none")
+
         pose = build_pose_for_state(
-            state=self._state,
+            state=display_state,
             elapsed_sec=elapsed,
             gaze_x=gaze_x,
             gaze_y=gaze_y,
             facing=self._facing,
             peek_edge=self._peek_edge,
             landing_squash=self._landing_squash,
+            walking=is_walking,
+            emotion_overlay=overlay,
         )
 
         painter = QPainter(self)
