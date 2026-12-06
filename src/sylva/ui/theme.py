@@ -37,8 +37,6 @@ BTN_PRIMARY_TEXT = "#141415"
 
 MODE_DOT_HEX: dict[OperatingMode, str] = {
     OperatingMode.READ_ONLY: "#5ca8e6",
-    OperatingMode.HYBRID: "#e6a23c",
-    OperatingMode.FULL_ACTION: "#4cc38a",
 }
 
 SHADOW_MARGIN = 26

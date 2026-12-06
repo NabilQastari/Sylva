@@ -17,8 +17,6 @@ logger = logging.getLogger("sylva.tray")
 
 MODE_COLORS: dict[OperatingMode, tuple[int, int, int, int]] = {
     OperatingMode.READ_ONLY: (41, 128, 185, 255),     # Calm blue
-    OperatingMode.HYBRID: (230, 126, 34, 255),        # Amber confirmation
-    OperatingMode.FULL_ACTION: (39, 174, 96, 255),    # Active emerald
 }
 
 
@@ -106,32 +104,7 @@ class TrayController:
             [
                 pystray.MenuItem("Settings...", lambda icon, item: self._on_settings()),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem(
-                    "Mode",
-                    pystray.Menu(
-                        pystray.MenuItem(
-                            "Read-Only",
-                            lambda icon, item: self._on_set_mode(OperatingMode.READ_ONLY),
-                            checked=lambda item: self._get_mode() == OperatingMode.READ_ONLY,
-                            enabled=lambda item: OperatingMode.READ_ONLY in config_mod.AVAILABLE_MODES,
-                            radio=True,
-                        ),
-                        pystray.MenuItem(
-                            "Hybrid (Dalam Pengembangan)",
-                            lambda icon, item: self._on_set_mode(OperatingMode.HYBRID),
-                            checked=lambda item: self._get_mode() == OperatingMode.HYBRID,
-                            enabled=lambda item: OperatingMode.HYBRID in config_mod.AVAILABLE_MODES,
-                            radio=True,
-                        ),
-                        pystray.MenuItem(
-                            "Full Action (Dalam Pengembangan)",
-                            lambda icon, item: self._on_set_mode(OperatingMode.FULL_ACTION),
-                            checked=lambda item: self._get_mode() == OperatingMode.FULL_ACTION,
-                            enabled=lambda item: OperatingMode.FULL_ACTION in config_mod.AVAILABLE_MODES,
-                            radio=True,
-                        ),
-                    ),
-                ),
+                pystray.MenuItem("Mode: Read-Only", lambda icon, item: None, enabled=False),
                 pystray.MenuItem("Reset Short-Term Memory", lambda icon, item: self._on_reset_memory()),
                 pystray.MenuItem(
                     "Autostart on Windows Login",

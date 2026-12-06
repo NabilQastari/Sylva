@@ -183,7 +183,16 @@ def test_quick_chat_window_streaming_shortcuts_and_reset(tmp_path: Path) -> None
     app.processEvents()
 
     assistant_bubbles = [b for b in win.findChildren(_ChatBubble) if b._copy_btn is not None]
-    assert assistant_bubbles[-1].body_label.text() == "Halo dunia"
+    last_bubble = assistant_bubbles[-1]
+    assert last_bubble.body_label.text() == "Halo dunia"
+    assert last_bubble._copy_pill is not None
+    assert last_bubble._copy_pill.isHidden() is True
+    last_bubble._hovered = True
+    last_bubble._sync_copy_visibility()
+    assert last_bubble._copy_pill.isHidden() is False
+    last_bubble._hovered = False
+    last_bubble._sync_copy_visibility()
+    assert last_bubble._copy_pill.isHidden() is True
 
     # Toggle visibility keeps bubbles, Reset clears them
     win.show()

@@ -27,7 +27,7 @@ def qt_app() -> QApplication:
 
 def test_quick_prompt_borderless_shadow_and_submit(qt_app: QApplication) -> None:
     submitted: list[str] = []
-    win = show_quick_prompt_bar(mode=OperatingMode.HYBRID, on_submit=submitted.append)
+    win = show_quick_prompt_bar(mode=OperatingMode.READ_ONLY, on_submit=submitted.append)
 
     assert bool(win.windowFlags() & Qt.WindowType.FramelessWindowHint)
     assert win.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -57,7 +57,7 @@ def test_detail_popup_copy_run_and_no_slop_strings(
 
     win = show_detail_popup(
         title="SYLVA: Detail",
-        mode=OperatingMode.FULL_ACTION,
+        mode=OperatingMode.READ_ONLY,
         full_answer="Solusi bersih tanpa slop",
         proposed_descriptions=["Klik tombol Simpan"],
         on_run_actions=lambda: ran.append(True),

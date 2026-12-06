@@ -35,6 +35,7 @@ from sylva.ui.companion_bubbles import (
     BUBBLE_TEXT_SECONDARY,
     BUBBLE_WELL_BG,
     TAIL_HEIGHT,
+    HoverIconButton,
     MiniVisorBadge,
     compute_anchored_layout,
     style_lavender_button,
@@ -125,6 +126,7 @@ class _ChatBubble(QFrame):
         self._role = role
         self._had_screenshot = had_screenshot
         self._companion_theme = companion_theme
+        self._hovered = False
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -134,7 +136,7 @@ class _ChatBubble(QFrame):
         self._card = QFrame(self)
         self._card.setMaximumWidth(340)
         card_layout = QVBoxLayout(self._card)
-        card_layout.setContentsMargins(12, 9, 12, 9)
+        card_layout.setContentsMargins(12, 9, 14, 9)
         card_layout.setSpacing(6)
 
         self._badge: QLabel | None = None
@@ -147,23 +149,50 @@ class _ChatBubble(QFrame):
         self.body_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         card_layout.addWidget(self.body_label)
 
-        self._copy_btn: QPushButton | None = None
+        self._copy_pill: QFrame | None = None
+        self._copy_btn: HoverIconButton | None = None
         if role != "user":
-            footer = QHBoxLayout()
-            footer.setContentsMargins(0, 0, 0, 0)
-            footer.addStretch(1)
-            self._copy_btn = QPushButton("Salin", self._card)
-            self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._copy_pill = QFrame(self._card)
+            self._copy_pill.setFixedSize(22, 22)
+            pill_layout = QHBoxLayout(self._copy_pill)
+            pill_layout.setContentsMargins(1, 1, 1, 1)
+            self._copy_btn = HoverIconButton("copy", tooltip="Salin", size=20, parent=self._copy_pill)
             self._copy_btn.clicked.connect(self._copy_text)
-            self._copy_btn.setVisible(bool(text.strip()))
-            footer.addWidget(self._copy_btn)
-            card_layout.addLayout(footer)
+            pill_layout.addWidget(self._copy_btn)
+            self._copy_pill.setVisible(False)
+            self._copy_pill.raise_()
 
         outer.addWidget(self._card)
         if role != "user":
             outer.addStretch(1)
 
         self.apply_theme(companion_theme)
+
+    def _position_copy_pill(self) -> None:
+        if self._copy_pill is not None:
+            self._copy_pill.move(max(4, self._card.width() - self._copy_pill.width() - 6), 5)
+            self._copy_pill.raise_()
+
+    def _sync_copy_visibility(self) -> None:
+        if self._copy_pill is not None:
+            has_text = bool(self.body_label.text().strip())
+            self._copy_pill.setVisible(bool(self._hovered and has_text))
+            if self._copy_pill.isVisible():
+                self._position_copy_pill()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._position_copy_pill()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hovered = True
+        self._sync_copy_visibility()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hovered = False
+        self._sync_copy_visibility()
+        super().leaveEvent(event)
 
     def apply_theme(self, companion_theme: bool) -> None:
         self._companion_theme = companion_theme
@@ -197,26 +226,16 @@ class _ChatBubble(QFrame):
             f"color: {fg}; border: none; background: transparent; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px;"
         )
-        if self._copy_btn is not None:
-            if companion_theme:
-                self._copy_btn.setStyleSheet(
-                    f"QPushButton {{ background-color: {BUBBLE_RAISED}; color: {muted}; border: none; "
-                    "padding: 2px 8px; border-radius: 7px; "
-                    "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500; }}"
-                    f"QPushButton:hover {{ background-color: {hover_bg}; color: {BUBBLE_TEXT_PRIMARY}; }}"
-                )
-            else:
-                self._copy_btn.setStyleSheet(
-                    f"QPushButton {{ background: transparent; color: {muted}; border: none; "
-                    "padding: 1px 6px; border-radius: 4px; "
-                    "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; }}"
-                    f"QPushButton:hover {{ background-color: {hover_bg}; color: {fg}; }}"
-                )
+        if self._copy_btn is not None and self._copy_pill is not None:
+            self._copy_btn.set_dark_theme(not companion_theme)
+            pill_bg = "rgba(228, 223, 240, 220)" if companion_theme else "rgba(37, 37, 41, 220)"
+            self._copy_pill.setStyleSheet(
+                f"QFrame {{ background-color: {pill_bg}; border: none; border-radius: 7px; }}"
+            )
 
     def set_text(self, text: str) -> None:
         self.body_label.setText(text)
-        if self._copy_btn is not None:
-            self._copy_btn.setVisible(bool(text.strip()))
+        self._sync_copy_visibility()
 
     def append_text(self, delta: str) -> None:
         current = self.body_label.text()
@@ -228,8 +247,14 @@ class _ChatBubble(QFrame):
             return
         pyperclip.copy(content)
         if self._copy_btn is not None:
-            self._copy_btn.setText("Tersalin")
-            QTimer.singleShot(1100, lambda: self._copy_btn and self._copy_btn.setText("Salin"))
+            self._copy_btn.set_confirmed(True)
+            self._copy_btn.setToolTip("Tersalin")
+            QTimer.singleShot(1100, self._reset_copy_icon)
+
+    def _reset_copy_icon(self) -> None:
+        if self._copy_btn is not None:
+            self._copy_btn.set_confirmed(False)
+            self._copy_btn.setToolTip("Salin")
 
 
 class QuickChatWindow(QWidget):

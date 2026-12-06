@@ -69,43 +69,11 @@ class SafetyGuard:
                 capped_actions=[],
             )
 
-        if mode == OperatingMode.READ_ONLY:
-            return SafetyDecision(
-                allowed=False,
-                requires_confirmation=False,
-                reason="Mode Read-Only aktif; aksi UI dinonaktifkan.",
-                capped_actions=[],
-            )
-
-        detected_high_risk, risk_reason = self._detect_high_risk(
-            result=result,
-            actions=actions,
-            window_title=window_title,
-            element_names=element_names or {},
-        )
-
-        if mode == OperatingMode.HYBRID:
-            return SafetyDecision(
-                allowed=True,
-                requires_confirmation=True,
-                reason=risk_reason or "Mode Hybrid memerlukan konfirmasi user.",
-                capped_actions=actions,
-            )
-
-        # OperatingMode.FULL_ACTION
-        if detected_high_risk and self.require_confirm_high_risk:
-            return SafetyDecision(
-                allowed=True,
-                requires_confirmation=True,
-                reason=risk_reason or "Aksi berisiko tinggi membutuhkan konfirmasi.",
-                capped_actions=actions,
-            )
-
         return SafetyDecision(
-            allowed=True,
+            allowed=False,
             requires_confirmation=False,
-            reason="Aman untuk dieksekusi otomatis di mode Full Action.",
-            capped_actions=actions,
+            reason="SYLVA beroperasi dalam mode Read-Only; aksi UI dinonaktifkan.",
+            capped_actions=[],
         )
 
     def _detect_high_risk(

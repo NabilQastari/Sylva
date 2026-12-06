@@ -9,17 +9,15 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 class OperatingMode(str, Enum):
-    """Supported agent execution modes."""
+    """Supported agent execution modes for SYLVA (visual analysis & read-only assistance)."""
 
     READ_ONLY = "read_only"
-    HYBRID = "hybrid"
-    FULL_ACTION = "full_action"
 
     def next_mode(self, available_modes: tuple["OperatingMode", ...] | None = None) -> "OperatingMode":
         """Return the next mode in the cycle among currently enabled modes."""
@@ -34,15 +32,10 @@ class OperatingMode(str, Enum):
     @property
     def display_label(self) -> str:
         """Human-readable label for notifications and tray."""
-        labels = {
-            OperatingMode.READ_ONLY: "Read-Only (Analisis & Salin)",
-            OperatingMode.HYBRID: "Hybrid (Konfirmasi Aksi)",
-            OperatingMode.FULL_ACTION: "Full Action (Otomatis + Guardrail)",
-        }
-        return labels[self]
+        return "Read-Only (Analisis & Salin)"
 
 
-# Temporarily restrict active modes to Read-Only while Hybrid & Full Action are under development.
+# SYLVA is strictly a Read-Only visual analyst; device control belongs to F.A.U.Z.I.H.
 AVAILABLE_MODES: tuple[OperatingMode, ...] = (OperatingMode.READ_ONLY,)
 
 
@@ -133,6 +126,12 @@ class AppConfig(BaseModel):
 
     app_display_name: str = "SYLVA"
     default_mode: OperatingMode = OperatingMode.READ_ONLY
+
+    @field_validator("default_mode", mode="before")
+    @classmethod
+    def _coerce_legacy_mode(cls, _value: object) -> OperatingMode:
+        # Coerce removed legacy modes (hybrid/full_action) cleanly to READ_ONLY.
+        return OperatingMode.READ_ONLY
     visual_mode: VisualMode = VisualMode.QUIET_TRAY
     ai_provider: Literal["agy_cli", "antigravity", "gemini"] = "agy_cli"
     model: str = "gemini-4-hydrogen-high"

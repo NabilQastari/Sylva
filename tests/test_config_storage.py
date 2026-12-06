@@ -10,15 +10,9 @@ from sylva.storage import StorageManager
 
 
 def test_operating_mode_cycle() -> None:
-    # Only Read-Only is currently enabled
     mode = OperatingMode.READ_ONLY
+    assert list(OperatingMode) == [OperatingMode.READ_ONLY]
     assert mode.next_mode() == OperatingMode.READ_ONLY
-
-    # Explicit multi-mode cycle still works when enabled
-    all_modes = (OperatingMode.READ_ONLY, OperatingMode.HYBRID, OperatingMode.FULL_ACTION)
-    assert mode.next_mode(all_modes) == OperatingMode.HYBRID
-    assert OperatingMode.HYBRID.next_mode(all_modes) == OperatingMode.FULL_ACTION
-    assert OperatingMode.FULL_ACTION.next_mode(all_modes) == OperatingMode.READ_ONLY
 
 
 def test_load_config_creates_data_dirs_and_reads_json(tmp_path: Path) -> None:
@@ -28,7 +22,7 @@ def test_load_config_creates_data_dirs_and_reads_json(tmp_path: Path) -> None:
     )
     cfg = load_config(root_dir=tmp_path)
     assert cfg.app_display_name == "CustomName"
-    # Disabled Hybrid/Full modes coerce safely to Read-Only
+    # Removed Hybrid/Full modes from legacy configs coerce safely to Read-Only
     assert cfg.default_mode == OperatingMode.READ_ONLY
     assert cfg.captures_dir.is_dir()
     assert cfg.logs_dir.is_dir()

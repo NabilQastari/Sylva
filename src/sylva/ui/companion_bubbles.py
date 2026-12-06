@@ -171,6 +171,88 @@ def style_lavender_button(
     return btn
 
 
+class HoverIconButton(QPushButton):
+    """Compact borderless vector icon button shown inside a hover-reveal pill."""
+
+    def __init__(
+        self,
+        kind: str,
+        tooltip: str = "",
+        size: int = 20,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._kind = kind
+        self._confirmed = False
+        self._hovered = False
+        self._dark_theme = False
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFlat(True)
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.setStyleSheet("QPushButton { border: none; background: transparent; padding: 0px; }")
+
+    def set_confirmed(self, confirmed: bool) -> None:
+        self._confirmed = bool(confirmed)
+        self.update()
+
+    def set_dark_theme(self, dark: bool) -> None:
+        self._dark_theme = bool(dark)
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#2E2E34") if self._dark_theme else QColor(BUBBLE_RAISED_HOVER))
+            painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), 6.0, 6.0)
+
+        if self._confirmed:
+            color = QColor("#4CC38A") if self._dark_theme else QColor("#2D7D5F")
+        elif self._dark_theme:
+            color = QColor("#EDEDED" if self._hovered else "#A1A1A6")
+        else:
+            color = QColor(BUBBLE_TEXT_PRIMARY if self._hovered else BUBBLE_TEXT_SECONDARY)
+        painter.setPen(QPen(color, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        if self._kind == "copy" and self._confirmed:
+            painter.drawLine(QPointF(cx - 3.5, cy + 0.5), QPointF(cx - 1.0, cy + 3.0))
+            painter.drawLine(QPointF(cx - 1.0, cy + 3.0), QPointF(cx + 4.0, cy - 3.0))
+        elif self._kind == "copy":
+            painter.drawRoundedRect(QRectF(cx - 3.8, cy - 1.8, 5.2, 6.0), 1.2, 1.2)
+            path = QPainterPath()
+            path.moveTo(cx - 1.4, cy - 1.8)
+            path.lineTo(cx - 1.4, cy - 4.0)
+            path.lineTo(cx + 4.0, cy - 4.0)
+            path.lineTo(cx + 4.0, cy + 2.0)
+            path.lineTo(cx + 1.4, cy + 2.0)
+            painter.drawPath(path)
+        elif self._kind == "detail":
+            painter.drawLine(QPointF(cx - 3.5, cy + 3.5), QPointF(cx + 3.5, cy - 3.5))
+            painter.drawLine(QPointF(cx + 0.5, cy - 3.5), QPointF(cx + 3.5, cy - 3.5))
+            painter.drawLine(QPointF(cx + 3.5, cy - 3.5), QPointF(cx + 3.5, cy - 0.5))
+            painter.drawLine(QPointF(cx - 3.5, cy + 0.5), QPointF(cx - 3.5, cy + 3.5))
+            painter.drawLine(QPointF(cx - 3.5, cy + 3.5), QPointF(cx - 0.5, cy + 3.5))
+        elif self._kind == "close":
+            painter.drawLine(QPointF(cx - 3.0, cy - 3.0), QPointF(cx + 3.0, cy + 3.0))
+            painter.drawLine(QPointF(cx + 3.0, cy - 3.0), QPointF(cx - 3.0, cy + 3.0))
+
+
 class MiniVisorBadge(QWidget):
     """Compact Midnight Navy visor emblem reflecting Capsule Bot's live expression."""
 
@@ -636,6 +718,9 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         self._on_detail: Callable[[], None] | None = None
         self._on_run: Callable[[], None] | None = None
         self._on_cancel: Callable[[], None] | None = None
+        self._hover_controls_enabled = False
+        self._has_copy_action = False
+        self._has_detail_action = False
 
         content = QWidget(self.card)
         self._root = QVBoxLayout(content)
@@ -657,22 +742,33 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
             "font-size: 11px; font-weight: 600;"
         )
+        self._header_widget.setFixedHeight(22)
         header.addWidget(self.title_lbl, stretch=1)
 
-        self.close_btn = style_lavender_button(
-            QPushButton("x", self._header_widget),
-            primary=False,
-            height=20,
-            radius=7,
+        # Hover-only compact top-right control pill (hidden when bubble is at rest)
+        self._hover_bar = QFrame(self._header_widget)
+        self._hover_bar.setFixedHeight(22)
+        self._hover_bar.setStyleSheet(
+            f"QFrame {{ background-color: {BUBBLE_RAISED}; border: none; border-radius: 10px; }}"
         )
-        self.close_btn.setFixedSize(22, 20)
-        self.close_btn.setStyleSheet(
-            self.close_btn.styleSheet()
-            .replace(BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY)
-            .replace("padding: 0 12px;", "padding: 0px;")
-        )
+        hb_layout = QHBoxLayout(self._hover_bar)
+        hb_layout.setContentsMargins(4, 1, 4, 1)
+        hb_layout.setSpacing(2)
+
+        self.copy_btn = HoverIconButton("copy", tooltip="Salin jawaban", size=20, parent=self._hover_bar)
+        self.copy_btn.clicked.connect(self._copy_clicked)
+        hb_layout.addWidget(self.copy_btn)
+
+        self.detail_btn = HoverIconButton("detail", tooltip="Lihat detail", size=20, parent=self._hover_bar)
+        self.detail_btn.clicked.connect(self._detail_clicked)
+        hb_layout.addWidget(self.detail_btn)
+
+        self.close_btn = HoverIconButton("close", tooltip="Tutup", size=20, parent=self._hover_bar)
         self.close_btn.clicked.connect(self.dismiss)
-        header.addWidget(self.close_btn)
+        hb_layout.addWidget(self.close_btn)
+
+        self._hover_bar.setVisible(False)
+        header.addWidget(self._hover_bar)
         self._root.addWidget(self._header_widget)
 
         self.summary_lbl = QLabel("", content)
@@ -689,19 +785,6 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         footer = QHBoxLayout(self._footer_widget)
         footer.setContentsMargins(0, 2, 0, 0)
         footer.setSpacing(8)
-
-        self.copy_btn = style_lavender_button(QPushButton("Salin", self._footer_widget), primary=False, height=26)
-        self.copy_btn.clicked.connect(self._copy_clicked)
-        footer.addWidget(self.copy_btn)
-
-        self.detail_btn = style_lavender_button(
-            QPushButton("Lihat detail", self._footer_widget),
-            primary=False,
-            height=26,
-            white_bg=True,
-        )
-        self.detail_btn.clicked.connect(self._detail_clicked)
-        footer.addWidget(self.detail_btn)
 
         self.run_btn = style_lavender_button(QPushButton("Jalankan", self._footer_widget), primary=True, height=26)
         self.run_btn.clicked.connect(self._run_clicked)
@@ -746,7 +829,8 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         clean_title = (title or "").strip()
         self.title_lbl.setText(self._format_context_title(clean_title))
         self.summary_lbl.setText(summary)
-        self.copy_btn.setText("Salin")
+        self.copy_btn.set_confirmed(False)
+        self.copy_btn.setToolTip("Salin jawaban")
 
         self.card.set_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
         self._header_widget.setVisible(True)
@@ -758,13 +842,17 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         has_detail = show_actions_row and on_detail is not None
         has_run = on_run is not None and action_count > 0
         has_cancel = on_cancel is not None
+        self._has_copy_action = has_copy
+        self._has_detail_action = has_detail
+        self._hover_controls_enabled = has_copy or has_detail or True
         self.copy_btn.setVisible(has_copy)
         self.detail_btn.setVisible(has_detail)
+        self._hover_bar.setVisible(self._hovered and self._hover_controls_enabled)
         if has_run:
             self.run_btn.setText(f"Jalankan ({action_count} aksi)")
         self.run_btn.setVisible(has_run)
         self.cancel_btn.setVisible(has_cancel)
-        self._footer_widget.setVisible(has_copy or has_detail or has_run or has_cancel)
+        self._footer_widget.setVisible(has_run or has_cancel)
 
         self.anchor_to(anchor_rect)
         self.show()
@@ -773,11 +861,28 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         resolved_ms = duration_ms if duration_ms is not None else compute_output_duration_ms(summary)
         self.start_auto_hide(resolved_ms)
 
+    def _sync_hover_bar_visibility(self) -> None:
+        self._hover_bar.setVisible(bool(self._hovered and self._hover_controls_enabled))
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self._sync_hover_bar_visibility()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._sync_hover_bar_visibility()
+
     def _copy_clicked(self) -> None:
         if not self._full_text.strip():
             return
         pyperclip.copy(self._full_text)
-        self.copy_btn.setText("Tersalin")
+        self.copy_btn.set_confirmed(True)
+        self.copy_btn.setToolTip("Tersalin")
+        QTimer.singleShot(1100, self._reset_copy_state)
+
+    def _reset_copy_state(self) -> None:
+        self.copy_btn.set_confirmed(False)
+        self.copy_btn.setToolTip("Salin jawaban")
 
     def _detail_clicked(self) -> None:
         cb = self._on_detail
@@ -872,11 +977,7 @@ class CompanionPromptBubble(_AnchoredBubbleBase):
 
     @staticmethod
     def _short_mode_label(mode: OperatingMode) -> str:
-        if mode == OperatingMode.READ_ONLY:
-            return "Read-Only"
-        if mode == OperatingMode.HYBRID:
-            return "Hybrid"
-        return "Full Action"
+        return "Read-Only"
 
     def open_for_anchor(self, mode: OperatingMode, anchor_rect: QRect) -> None:
         self._mode_pill.layout().removeWidget(self._mode_dot)

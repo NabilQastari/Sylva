@@ -175,7 +175,7 @@ def test_bubble_smart_anchoring_and_hover_protection(qt_app: QApplication) -> No
 def test_redesigned_output_prompt_and_opsi1_chat_bubbles(qt_app: QApplication) -> None:
     anchor = QRect(900, 520, 56, 62)
 
-    # 1. Output Analisis Layar strips boilerplate title and shows pill actions
+    # 1. Output Analisis Layar strips boilerplate title and hides buttons at rest (Opsi A hover-reveal)
     out = CompanionOutputBubble()
     out.show_output(
         title="SYLVA: Jawaban Siap",
@@ -185,7 +185,19 @@ def test_redesigned_output_prompt_and_opsi1_chat_bubbles(qt_app: QApplication) -
     )
     assert out.title_lbl.text() == "Analisis layar"
     assert out._visor_badge.isVisibleTo(out) is True
-    assert out._footer_widget.isVisibleTo(out) is True
+    assert out._footer_widget.isVisibleTo(out) is False
+    assert out._hover_bar.isVisibleTo(out) is False
+
+    # Hover reveals top-right icon pill (Salin, Detail, Tutup); leaving hides it again
+    out._hovered = True
+    out._sync_hover_bar_visibility()
+    assert out._hover_bar.isVisibleTo(out) is True
+    assert out.copy_btn.isVisibleTo(out) is True
+    assert out.detail_btn.isVisibleTo(out) is True
+    assert out.close_btn.isVisibleTo(out) is True
+    out._hovered = False
+    out._sync_hover_bar_visibility()
+    assert out._hover_bar.isVisibleTo(out) is False
     out.dismiss()
     out.close()
 

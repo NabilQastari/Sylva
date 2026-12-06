@@ -297,7 +297,7 @@ class SylvaApp:
             if notify:
                 self.notifier.notify_info(
                     title=f"{self.config.app_display_name}: Mode Read-Only",
-                    message="Hybrid dan Full Action sementara dinonaktifkan (dalam pengembangan).",
+                    message="SYLVA hanya mendukung mode Read-Only (otomasi perangkat milik F.A.U.Z.I.H.).",
                 )
             return
 
@@ -315,7 +315,10 @@ class SylvaApp:
     def cycle_mode(self) -> None:
         allowed = config_mod.AVAILABLE_MODES
         if len(allowed) <= 1:
-            self.set_mode(OperatingMode.HYBRID, notify=True)
+            self.notifier.notify_info(
+                title=f"{self.config.app_display_name}: Mode Read-Only",
+                message="SYLVA beroperasi dalam mode Read-Only (otomasi perangkat milik F.A.U.Z.I.H.).",
+            )
             return
         next_m = self.get_mode().next_mode(allowed)
         self.set_mode(next_m, notify=True)
@@ -653,37 +656,9 @@ class SylvaApp:
                     self._pending.pop(oldest_key, None)
 
             actions_taken: list[str] = []
-            if active_mode == OperatingMode.FULL_ACTION and decision.allowed and not decision.requires_confirmation:
-                report = await asyncio.to_thread(
-                    self.executor.execute_steps,
-                    decision.capped_actions,
-                    capture,
-                    uia,
-                )
-                actions_taken = report.descriptions
-                if report.aborted:
-                    self.notifier.notify_info(
-                        title=f"{self.config.app_display_name}: Dibatalkan",
-                        message=f"Dihentikan di langkah {report.executed_count}/{report.total_planned}.",
-                    )
-                elif report.error:
-                    self.notifier.notify_answer(
-                        title=f"{self.config.app_display_name}: Error Aksi",
-                        summary=f"Gagal: {report.error[:150]}",
-                        request_id=req_id,
-                        on_action=self._handle_toast_action,
-                    )
-                else:
-                    self.notifier.notify_answer(
-                        title=f"{self.config.app_display_name}: Selesai ({report.executed_count} aksi)",
-                        summary=result.summary[: self.config.notifications.toast_summary_max_chars],
-                        request_id=req_id,
-                        on_action=self._handle_toast_action,
-                    )
-            elif decision.allowed and decision.requires_confirmation:
-                prefix = "Konfirmasi Risiko Tinggi" if active_mode == OperatingMode.FULL_ACTION else "Konfirmasi Aksi"
+            if decision.allowed and decision.requires_confirmation:
                 self.notifier.notify_confirm_actions(
-                    title=f"{self.config.app_display_name}: {prefix}",
+                    title=f"{self.config.app_display_name}: Konfirmasi Aksi",
                     summary=result.summary[: self.config.notifications.toast_summary_max_chars],
                     action_count=len(decision.capped_actions),
                     request_id=req_id,

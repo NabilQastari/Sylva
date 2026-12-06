@@ -83,8 +83,6 @@ MODEL_CHOICES: list[tuple[str, str]] = [
 
 ALL_MODE_CHOICES: list[tuple[str, str]] = [
     ("Read-Only (Analisis & Salin)", OperatingMode.READ_ONLY.value),
-    ("Hybrid (Konfirmasi Aksi)", OperatingMode.HYBRID.value),
-    ("Full Action (Otomatis + Guardrail)", OperatingMode.FULL_ACTION.value),
 ]
 
 VISUAL_MODE_CHOICES: list[tuple[str, str]] = [

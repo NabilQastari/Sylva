@@ -92,24 +92,10 @@ def build_system_instructions(
     concise_direct_answer: bool = False,
 ) -> str:
     """Build system instructions tailored to the active operating mode."""
-    mode_guidance = {
-        OperatingMode.READ_ONLY: (
-            "Current mode is READ_ONLY. Never expect UI execution; leave proposed_actions empty "
-            "and put the best, directly usable solution/answer in full_answer."
-        ),
-        OperatingMode.HYBRID: (
-            f"Current mode is HYBRID. If the user's screen has a clear task you can complete "
-            f"(e.g., filling a form, replying, clicking a fix, typing code/text), propose up to "
-            f"{max_actions} concrete ActionStep items in proposed_actions so the user can confirm them. "
-            f"If it is purely informational Q&A, leave proposed_actions empty."
-        ),
-        OperatingMode.FULL_ACTION: (
-            f"Current mode is FULL_ACTION. Propose up to {max_actions} safe, deterministic ActionStep "
-            f"items when action on screen solves the task. Always classify risk_level accurately: "
-            f"mark 'high_risk' for file deletion, sending messages/emails, payments, account changes, "
-            f"or destructive terminal commands."
-        ),
-    }[mode]
+    mode_guidance = (
+        "Current mode is READ_ONLY. Never expect UI execution; leave proposed_actions empty "
+        "and put the best, directly usable solution/answer in full_answer."
+    )
 
     concise_rule = (
         "4. TO-THE-POINT MODE IS ON: Give the direct core answer immediately for ALL question types, "

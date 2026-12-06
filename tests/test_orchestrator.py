@@ -91,43 +91,4 @@ async def test_orchestrator_read_only_and_mode_cycle(tmp_path: Path, monkeypatch
     app.cycle_mode()
     assert app.get_mode() == OperatingMode.READ_ONLY
     assert notifier.calls[-1][0] == "info"
-    assert "dinonaktifkan" in notifier.calls[-1][2]
-
-    app.set_mode(OperatingMode.FULL_ACTION, notify=False)
-    assert app.get_mode() == OperatingMode.READ_ONLY
-
-
-@pytest.mark.asyncio
-async def test_orchestrator_hybrid_and_full_action_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("sylva.app.pyperclip.copy", lambda txt: None)
-    monkeypatch.setattr(
-        "sylva.config.AVAILABLE_MODES",
-        (OperatingMode.READ_ONLY, OperatingMode.HYBRID, OperatingMode.FULL_ACTION),
-    )
-    cfg = load_config(root_dir=tmp_path)
-    brain = FakeBrain(
-        AnalysisResult(
-            summary="Siap ketik teks",
-            full_answer="Mengetik teks ke Notepad",
-            proposed_actions=[ActionStep(kind="type_text", element_id="E1", text="Halo", reason="Ketik Halo")],
-            risk_level="safe",
-        )
-    )
-    notifier = FakeNotifier()
-    app = SylvaApp(config=cfg, brain=brain, notifier=notifier)
-    app.executor.execute_steps = MagicMock(
-        return_value=MagicMock(executed_count=1, total_planned=1, aborted=False, error="", descriptions=["Ketik Halo"])
-    )
-
-    # Hybrid waits for confirmation
-    app.set_mode(OperatingMode.HYBRID, notify=False)
-    await app.process_trigger(capture_fn=_fake_capture, uia_fn=_fake_uia)
-    assert notifier.calls[-1][0] == "confirm"
-    app.executor.execute_steps.assert_not_called()
-
-    # Full Action executes safe steps automatically
-    app.set_mode(OperatingMode.FULL_ACTION, notify=False)
-    await app.process_trigger(capture_fn=_fake_capture, uia_fn=_fake_uia)
-    assert app.executor.execute_steps.call_count == 1
-    assert notifier.calls[-1][0] == "answer"
-    assert "Selesai (1 aksi)" in notifier.calls[-1][1]
+    assert "Read-Only" in notifier.calls[-1][2]
