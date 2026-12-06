@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 
 
 class CompanionState(str, Enum):
-    """The 12 locked visual states for Desktop Companion."""
+    """Supported visual states for Desktop Companion."""
 
     IDLE = "idle"
     TAP_REACT = "tap_react"
@@ -32,6 +32,7 @@ class CompanionState(str, Enum):
     FALL_FLAT = "fall_flat"
     WALK_CALM = "walk_calm"
     WALK_ANNOYED = "walk_annoyed"
+    SLEEPING = "sleeping"
 
 
 @dataclass(slots=True)
@@ -235,6 +236,22 @@ def build_pose_for_state(
             eye_mode="normal",
             show_feet=True,
             feet_phase=stride,
+        )
+
+    if state == CompanionState.SLEEPING:
+        breath = math.sin(elapsed_sec * 1.15)
+        sway = math.sin(elapsed_sec * 0.8)
+        return CompanionPose(
+            state=state,
+            tilt_deg=4.5 + 1.2 * sway,
+            sx=1.03 - 0.018 * breath,
+            sy=0.94 + 0.028 * breath,
+            offset_y=4.0 - 0.8 * breath,
+            eye_mode="sleeping",
+            mouth_mode="sleep",
+            speak_level=0.5 + 0.5 * breath,
+            accent_mode="sleeping",
+            think_phase=(elapsed_sec * 0.55) % 1.0,
         )
 
     # WALK_ANNOYED
@@ -474,6 +491,15 @@ class CompanionRenderer:
             painter.setPen(pen)
             painter.drawLine(QPointF(ex_l - 3.2, ey), QPointF(ex_l + 3.2, ey))
             painter.drawLine(QPointF(ex_r - 3.2, ey), QPointF(ex_r + 3.2, ey))
+        elif pose.eye_mode == "sleeping":
+            pen = QPen(self.EYE_MUTED, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for cx in (ex_l, ex_r):
+                path = QPainterPath()
+                path.moveTo(cx - 3.2, ey - 0.5)
+                path.quadTo(cx, ey + 3.0, cx + 3.2, ey - 0.5)
+                painter.drawPath(path)
 
         # Mouth / speaking indicator
         if pose.mouth_mode == "speak":
@@ -504,6 +530,12 @@ class CompanionRenderer:
             pen = QPen(self.EYE_MUTED, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.drawLine(QPointF(-3.0, 3.4), QPointF(3.0, 3.4))
+        elif pose.mouth_mode == "sleep":
+            r_w = 1.6 + 0.7 * pose.speak_level
+            r_h = 1.3 + 0.6 * pose.speak_level
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.EYE_MUTED)
+            painter.drawEllipse(QPointF(0.0, 3.2), r_w, r_h)
 
         # Thinking dots / crying tears
         if pose.accent_mode == "thinking":
@@ -531,3 +563,24 @@ class CompanionRenderer:
             drop = 2.5 * pose.tear_phase
             painter.drawRoundedRect(QRectF(ex_l - 1.1, ey + 4.5 + drop, 2.2, 4.2), 1.1, 1.1)
             painter.drawRoundedRect(QRectF(ex_r - 1.1, ey + 5.5 + ((drop + 1.2) % 2.5), 2.2, 4.2), 1.1, 1.1)
+        elif pose.accent_mode == "sleeping":
+            for idx, (base_x, base_y, size_z, phase_off) in enumerate(
+                ((14.0, -24.0, 4.2, 0.0), (20.5, -31.0, 5.4, 0.45))
+            ):
+                p = (pose.think_phase + phase_off) % 1.0
+                alpha = int(225 * math.sin(p * math.pi))
+                if alpha <= 8:
+                    continue
+                zy = base_y - 5.0 * p
+                zx = base_x + 1.5 * math.sin(p * math.pi * 2.0)
+                c = QColor(self.ACCENT_SOFT if idx == 0 else self.EYE_PRIMARY)
+                c.setAlpha(alpha)
+                pen = QPen(c, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                z_path = QPainterPath()
+                z_path.moveTo(zx, zy)
+                z_path.lineTo(zx + size_z, zy)
+                z_path.lineTo(zx, zy + size_z)
+                z_path.lineTo(zx + size_z, zy + size_z)
+                painter.drawPath(z_path)

@@ -115,6 +115,8 @@ class CompanionConfig(BaseModel):
     idle_play_enabled: bool = True
     idle_play_min_seconds: int = Field(default=120, ge=15, le=3600)
     idle_play_max_seconds: int = Field(default=210, ge=15, le=3600)
+    sleep_enabled: bool = True
+    sleep_after_seconds: int = Field(default=600, ge=30, le=7200)
 
 
 class NotificationConfig(BaseModel):

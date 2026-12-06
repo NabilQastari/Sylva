@@ -262,6 +262,8 @@ class SylvaApp:
                 enabled=self.config.companion.idle_play_enabled,
                 min_seconds=float(self.config.companion.idle_play_min_seconds),
                 max_seconds=float(self.config.companion.idle_play_max_seconds),
+                sleep_enabled=self.config.companion.sleep_enabled,
+                sleep_after_seconds=float(self.config.companion.sleep_after_seconds),
             )
             self._companion.spawn_at_default(show_now=True)
             if self._chat_window is not None:

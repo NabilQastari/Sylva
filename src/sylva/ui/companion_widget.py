@@ -38,6 +38,7 @@ COOLDOWN_AFTER_DIZZY_SEC = 2.4
 OFFSCREEN_PAUSE_SEC = 1.45
 IDLE_PLAY_MIN_SEC = 120.0
 IDLE_PLAY_MAX_SEC = 210.0
+SLEEP_AFTER_SEC = 600.0
 IDLE_PLAY_ACTS = (
     "wander_stroll",
     "happy_bounce",
@@ -177,11 +178,14 @@ class DesktopCompanionWidget(QWidget):
         self._linger_elapsed = 0.0
         self._walk_mood = CompanionState.WALK_CALM
 
-        # Idle-play initiative state (random playful behaviors after inactivity)
+        # Idle-play & auto-sleep initiative state
         self._idle_play_enabled = True
         self._idle_play_min_sec = IDLE_PLAY_MIN_SEC
         self._idle_play_max_sec = IDLE_PLAY_MAX_SEC
+        self._sleep_enabled = True
+        self._sleep_after_seconds = SLEEP_AFTER_SEC
         self._idle_play_suppressed_fn: Callable[[], bool] | None = None
+        self._user_inactivity_elapsed = 0.0
         self._inactivity_elapsed = 0.0
         self._next_idle_play_delay = self._pick_idle_delay()
         self._last_idle_act = ""
@@ -194,6 +198,10 @@ class DesktopCompanionWidget(QWidget):
         self._idle_play_pause_sec = 0.0
         self._idle_play_ground_y = 0.0
         self._idle_play_pause_state = CompanionState.IDLE
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._woke_from_sleep_on_press = False
+        self._idle_chatter_bubble_active = False
 
         # Drag / velocity tracking
         self._pressing = False
@@ -258,25 +266,50 @@ class DesktopCompanionWidget(QWidget):
         hi = max(lo, float(max(self._idle_play_min_sec, self._idle_play_max_sec)))
         return random.uniform(lo, hi)
 
-    def reset_idle_play_timer(self) -> None:
-        """Reset inactivity countdown and pick a fresh randomized idle-play interval."""
+    def reset_idle_play_timer(self, reset_user_inactivity: bool = True) -> None:
+        """Reset inactivity countdowns and pick a fresh randomized idle-play interval."""
         self._inactivity_elapsed = 0.0
         self._next_idle_play_delay = self._pick_idle_delay()
+        if reset_user_inactivity:
+            self._user_inactivity_elapsed = 0.0
 
     def configure_idle_play(
         self,
         enabled: bool = True,
         min_seconds: float = IDLE_PLAY_MIN_SEC,
         max_seconds: float = IDLE_PLAY_MAX_SEC,
+        sleep_enabled: bool = True,
+        sleep_after_seconds: float = SLEEP_AFTER_SEC,
         suppressed_fn: Callable[[], bool] | None = None,
     ) -> None:
-        """Configure Desktop Companion idle-play initiative settings."""
+        """Configure Desktop Companion idle-play and auto-sleep settings."""
         self._idle_play_enabled = bool(enabled)
         self._idle_play_min_sec = max(1.0, float(min_seconds))
         self._idle_play_max_sec = max(self._idle_play_min_sec, float(max_seconds))
+        self._sleep_enabled = bool(sleep_enabled)
+        self._sleep_after_seconds = max(1.0, float(sleep_after_seconds))
         if suppressed_fn is not None:
             self._idle_play_suppressed_fn = suppressed_fn
         self.reset_idle_play_timer()
+
+    def _enter_sleep(self) -> None:
+        self._idle_chatter_bubble_active = False
+        self._micro_bubble.dismiss()
+        self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._landing_squash = 0.0
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+        self._facing = 1
+        self._walk_mood = CompanionState.WALK_CALM
+        self._set_state(CompanionState.SLEEPING)
+        self._set_motion("sleeping")
+
+    def _wake_from_sleep(self) -> None:
+        self.reset_idle_play_timer(reset_user_inactivity=True)
+        self._set_state(CompanionState.IDLE)
+        self._set_motion("idle")
 
     def _is_idle_play_suppressed(self) -> bool:
         if self._idle_play_suppressed_fn is None:
@@ -299,6 +332,8 @@ class DesktopCompanionWidget(QWidget):
     def has_blocking_ui(self) -> bool:
         """Return True if any anchored bubble or Quick Chat is visible or hovered."""
         for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+            if b is self._micro_bubble and self._idle_chatter_bubble_active and not b.is_hovered():
+                continue
             if b.isVisible() or b.is_hovered():
                 return True
         if self._prompt_bubble is not None and (self._prompt_bubble.isVisible() or self._prompt_bubble.is_hovered()):
@@ -334,6 +369,9 @@ class DesktopCompanionWidget(QWidget):
         self._landing_squash = 0.0
         self._shake_detector.reset()
         self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._idle_chatter_bubble_active = False
         self._micro_bubble.dismiss()
         pos = self.default_pos()
         self._pos_x = float(pos.x())
@@ -434,7 +472,8 @@ class DesktopCompanionWidget(QWidget):
 
     def _on_bubble_closed(self) -> None:
         self._linger_elapsed = 0.0
-        self.reset_idle_play_timer()
+        self._idle_chatter_bubble_active = False
+        self.reset_idle_play_timer(reset_user_inactivity=False)
 
     def shutdown(self) -> None:
         """Stop timers and hide companion plus all anchored bubbles on the GUI thread."""
@@ -516,6 +555,13 @@ class DesktopCompanionWidget(QWidget):
             self._drag_history.append((time.monotonic(), self._press_global))
             self._shake_detector.reset()
             self._linger_elapsed = 0.0
+            self._woke_from_sleep_on_press = self._motion_mode == "sleeping"
+            self._returning_from_idle_play = False
+            self._sleep_on_home = False
+            self._idle_chatter_bubble_active = False
+            if self._motion_mode == "sleeping":
+                self._set_state(CompanionState.IDLE)
+                self._set_motion("idle")
             self.reset_idle_play_timer()
             self._idle_play_act = ""
             self._landing_squash = 0.0
@@ -563,13 +609,19 @@ class DesktopCompanionWidget(QWidget):
         if not self._dragging:
             self._output_bubble.dismiss()
             self._tap_counter += 1
-            notes = ("Siap", "Ada yang perlu dicek?", "Tekan shortcut untuk analisis")
-            msg = notes[self._tap_counter % len(notes)]
+            if self._woke_from_sleep_on_press:
+                self._woke_from_sleep_on_press = False
+                msg = "Mmm... sudah bangun! Siap bantu."
+            else:
+                notes = ("Siap", "Ada yang perlu dicek?", "Tekan shortcut untuk analisis")
+                msg = notes[self._tap_counter % len(notes)]
             self._set_state(CompanionState.TAP_REACT)
             self._set_motion("tap_pause")
             self._micro_bubble.show_message(msg, self.visual_anchor_rect(), duration_ms=1500)
             event.accept()
             return
+
+        self._woke_from_sleep_on_press = False
 
         self._dragging = False
         now = time.monotonic()
@@ -653,22 +705,32 @@ class DesktopCompanionWidget(QWidget):
             displaced = (self.pos() - dpos).manhattanLength() > 8
             if self.has_blocking_ui() or self._is_idle_play_suppressed():
                 self._linger_elapsed = 0.0
-                self._inactivity_elapsed = 0.0
+                self.reset_idle_play_timer(reset_user_inactivity=True)
             elif displaced and self._state == CompanionState.IDLE:
                 self._linger_elapsed += dt
                 self._inactivity_elapsed = 0.0
+                self._user_inactivity_elapsed = 0.0
                 if self._linger_elapsed >= LINGER_BEFORE_WALK_SEC:
                     self._linger_elapsed = 0.0
                     self._walk_mood = CompanionState.WALK_CALM
                     self._set_motion("walk_home")
-            elif (
-                self._idle_play_enabled
-                and self.isVisible()
-                and self._state == CompanionState.IDLE
+            elif self.isVisible() and self._state == CompanionState.IDLE:
+                self._user_inactivity_elapsed += dt
+                if self._sleep_enabled and self._user_inactivity_elapsed >= self._sleep_after_seconds:
+                    self._enter_sleep()
+                elif self._idle_play_enabled:
+                    self._inactivity_elapsed += dt
+                    if self._inactivity_elapsed >= self._next_idle_play_delay:
+                        self._trigger_random_idle_play(geom, dpos)
+
+        elif self._motion_mode == "sleeping":
+            if (
+                not self._sleep_enabled
+                or not self.isVisible()
+                or self.has_blocking_ui()
+                or self._is_idle_play_suppressed()
             ):
-                self._inactivity_elapsed += dt
-                if self._inactivity_elapsed >= self._next_idle_play_delay:
-                    self._trigger_random_idle_play(geom, dpos)
+                self._wake_from_sleep()
 
         elif self._motion_mode.startswith("idle_"):
             self._step_idle_play(now, dt, geom, dpos)
@@ -750,12 +812,25 @@ class DesktopCompanionWidget(QWidget):
 
     def _finish_idle_play(self) -> None:
         self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        if self._idle_chatter_bubble_active:
+            self._idle_chatter_bubble_active = False
+            self._micro_bubble.dismiss()
         self._landing_squash = 0.0
         self._vel_x = 0.0
         self._vel_y = 0.0
         self._facing = 1
         self._walk_mood = CompanionState.WALK_CALM
-        self.reset_idle_play_timer()
+        self.reset_idle_play_timer(reset_user_inactivity=False)
+        if (
+            self._sleep_enabled
+            and self._user_inactivity_elapsed >= self._sleep_after_seconds
+            and not self._is_idle_play_suppressed()
+            and not self.has_blocking_ui()
+        ):
+            self._enter_sleep()
+            return
         self._set_state(CompanionState.IDLE)
         self._set_motion("idle")
 
@@ -816,6 +891,7 @@ class DesktopCompanionWidget(QWidget):
             self._idle_play_pause_sec = 2.0
             self._set_state(CompanionState.SPEAKING)
             self._set_motion("idle_chatter")
+            self._idle_chatter_bubble_active = True
             self._micro_bubble.show_message(line, self.visual_anchor_rect(), duration_ms=2100)
 
         return act
@@ -825,10 +901,32 @@ class DesktopCompanionWidget(QWidget):
             self._micro_bubble.dismiss()
             if (self.pos() - dpos).manhattanLength() > 8:
                 self._idle_play_act = ""
+                self._returning_from_idle_play = False
+                self._sleep_on_home = False
                 self._walk_mood = CompanionState.WALK_CALM
                 self._set_motion("walk_home")
             else:
                 self._finish_idle_play()
+            return
+
+        self._user_inactivity_elapsed += dt
+        if (
+            self._sleep_enabled
+            and self._user_inactivity_elapsed >= self._sleep_after_seconds
+            and self._motion_mode != "idle_hop_air"
+        ):
+            self._micro_bubble.dismiss()
+            if self._motion_mode in ("idle_peek_in", "idle_peek_hold"):
+                self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                self.move(round(self._pos_x), round(self._pos_y))
+            if (self.pos() - dpos).manhattanLength() > 8:
+                self._idle_play_act = ""
+                self._returning_from_idle_play = True
+                self._sleep_on_home = True
+                self._walk_mood = CompanionState.WALK_CALM
+                self._set_motion("walk_home")
+            else:
+                self._enter_sleep()
             return
 
         elapsed = now - self._phase_started_at
@@ -853,6 +951,7 @@ class DesktopCompanionWidget(QWidget):
                     self._set_motion("idle_wander_walk")
                 else:
                     self._idle_play_act = ""
+                    self._returning_from_idle_play = True
                     self._walk_mood = CompanionState.WALK_CALM
                     self._set_motion("walk_home")
 
@@ -911,6 +1010,7 @@ class DesktopCompanionWidget(QWidget):
                 self._pos_x = float(geom.right() - self.width() - 8 + 1)
                 self.move(round(self._pos_x), round(self._pos_y))
                 self._idle_play_act = ""
+                self._returning_from_idle_play = True
                 self._walk_mood = CompanionState.WALK_CALM
                 self._set_motion("walk_home")
 
@@ -972,9 +1072,23 @@ class DesktopCompanionWidget(QWidget):
         speed = 105.0 if self._walk_mood == CompanionState.WALK_ANNOYED else 85.0
         if self._step_walk_to(dt, target, speed=speed, state=self._walk_mood):
             self._facing = 1
-            self.reset_idle_play_timer()
-            self._set_state(CompanionState.IDLE)
-            self._set_motion("idle")
+            reset_user = not self._returning_from_idle_play
+            should_sleep = self._sleep_on_home or (
+                self._sleep_enabled and self._user_inactivity_elapsed >= self._sleep_after_seconds
+            )
+            self._returning_from_idle_play = False
+            self._sleep_on_home = False
+            self.reset_idle_play_timer(reset_user_inactivity=reset_user)
+            if (
+                should_sleep
+                and self._sleep_enabled
+                and not self._is_idle_play_suppressed()
+                and not self.has_blocking_ui()
+            ):
+                self._enter_sleep()
+            else:
+                self._set_state(CompanionState.IDLE)
+                self._set_motion("idle")
 
     def _step_throw_fly(self, dt: float, geom: QRect) -> None:
         # Smooth projectile arc with subtle gravity for left/right/up throws

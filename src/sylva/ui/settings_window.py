@@ -265,6 +265,7 @@ class SettingsWindow(QWidget):
         g0 = self._section("Visual Mode")
         self.combo_visual_mode = make_borderless_combo(VISUAL_MODE_CHOICES, config.visual_mode.value)
         self.toggle_companion_idle_play = BorderlessToggle(config.companion.idle_play_enabled)
+        self.toggle_companion_sleep = BorderlessToggle(config.companion.sleep_enabled)
         g0.addLayout(self._row(
             "Tampilan antarmuka",
             "Quiet Tray berjalan di System Tray, Desktop Companion menampilkan karakter interaktif",
@@ -274,6 +275,11 @@ class SettingsWindow(QWidget):
             "Inisiatif bermain saat idle",
             "Karakter melakukan aksi acak ringan jika tidak ada aktivitas beberapa menit",
             self.toggle_companion_idle_play,
+        ))
+        g0.addLayout(self._row(
+            "Tidur otomatis saat lama idle",
+            "Karakter tertidur setelah 10 menit tanpa aktivitas hingga dibangunkan",
+            self.toggle_companion_sleep,
         ))
         body_layout.addLayout(g0)
 
@@ -492,6 +498,7 @@ class SettingsWindow(QWidget):
         updated = self._base_config.model_copy(deep=True)
         updated.visual_mode = VisualMode(str(self.combo_visual_mode.currentData()))
         updated.companion.idle_play_enabled = self.toggle_companion_idle_play.isChecked()
+        updated.companion.sleep_enabled = self.toggle_companion_sleep.isChecked()
         updated.notifications.show_analyzing_toast = self.toggle_analyzing_toast.isChecked()
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
         updated.concise_direct_answer = self.toggle_concise_answer.isChecked()

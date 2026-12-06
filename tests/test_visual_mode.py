@@ -436,6 +436,8 @@ def test_companion_idle_play_initiative_and_all_random_acts(
     assert cfg.companion.idle_play_enabled is True
     assert cfg.companion.idle_play_min_seconds == 120
     assert cfg.companion.idle_play_max_seconds == 210
+    assert cfg.companion.sleep_enabled is True
+    assert cfg.companion.sleep_after_seconds == 600
 
     saved: list = []
     win = show_settings_window(
@@ -446,11 +448,14 @@ def test_companion_idle_play_initiative_and_all_random_acts(
         auto_load_quota=False,
     )
     assert win.toggle_companion_idle_play.isChecked() is True
+    assert win.toggle_companion_sleep.isChecked() is True
     win.toggle_companion_idle_play.setChecked(False)
+    win.toggle_companion_sleep.setChecked(False)
     win.save_btn.click()
     qt_app.processEvents()
     assert len(saved) == 1
     assert saved[0].companion.idle_play_enabled is False
+    assert saved[0].companion.sleep_enabled is False
 
     # 2. Controlled monotonic clock to verify inactivity trigger, suppression, and all 6 acts
     fake_now = [1000.0]
@@ -508,5 +513,88 @@ def test_companion_idle_play_initiative_and_all_random_acts(
         assert widget._state == CompanionState.IDLE
         assert (widget.pos() - dpos).manhattanLength() <= 2
         widget._micro_bubble.dismiss()
+
+    widget.shutdown()
+
+
+def test_companion_sleeps_after_10_min_inactivity_and_wakes_on_activity(
+    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sylva.ui import companion_widget as cw
+
+    sleep_pose = build_pose_for_state(CompanionState.SLEEPING, elapsed_sec=0.5)
+    assert sleep_pose.eye_mode == "sleeping"
+    assert sleep_pose.mouth_mode == "sleep"
+    assert sleep_pose.accent_mode == "sleeping"
+
+    fake_now = [2000.0]
+    monkeypatch.setattr(cw.time, "monotonic", lambda: fake_now[0])
+
+    suppressed = [False]
+    widget = DesktopCompanionWidget()
+    widget.configure_idle_play(
+        enabled=True,
+        min_seconds=6.0,
+        max_seconds=6.0,
+        sleep_enabled=True,
+        sleep_after_seconds=20.0,
+        suppressed_fn=lambda: suppressed[0],
+    )
+    widget.spawn_at_default(show_now=True)
+    qt_app.processEvents()
+
+    # Idle play triggers first around 6s, then user inactivity continues up to 20s -> SLEEPING
+    saw_idle_play = False
+    for _ in range(700):
+        fake_now[0] += 0.05
+        widget._on_tick()
+        if widget._motion_mode.startswith("idle_"):
+            saw_idle_play = True
+        if widget._motion_mode == "sleeping":
+            break
+
+    assert saw_idle_play is True
+    assert widget._motion_mode == "sleeping"
+    assert widget._state == CompanionState.SLEEPING
+    assert (widget.pos() - widget.default_pos()).manhattanLength() <= 2
+
+    # Tapping sleeping companion wakes her up with TAP_REACT and wake-up micro bubble
+    press = QMouseEvent(
+        QMouseEvent.Type.MouseButtonPress,
+        QPoint(48, 48),
+        QPoint(48, 48),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    release = QMouseEvent(
+        QMouseEvent.Type.MouseButtonRelease,
+        QPoint(48, 48),
+        QPoint(48, 48),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    widget.mousePressEvent(press)
+    widget.mouseReleaseEvent(release)
+    assert widget._state == CompanionState.TAP_REACT
+    assert widget._motion_mode == "tap_pause"
+    assert "bangun" in widget._micro_bubble.label.text().lower()
+    widget._micro_bubble.dismiss()
+
+    # Shortcut wakes sleeping companion immediately
+    widget._enter_sleep()
+    assert widget._state == CompanionState.SLEEPING
+    widget.interrupt_for_shortcut()
+    assert widget._motion_mode == "idle"
+    assert widget._state == CompanionState.IDLE
+
+    # Suppression wakes sleeping companion on tick
+    widget._enter_sleep()
+    suppressed[0] = True
+    fake_now[0] += 0.05
+    widget._on_tick()
+    assert widget._motion_mode == "idle"
+    assert widget._state == CompanionState.IDLE
 
     widget.shutdown()
