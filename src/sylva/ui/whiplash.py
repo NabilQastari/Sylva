@@ -24,6 +24,8 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 
+from sylva.ui.companion_renderer import CompanionPose, CompanionRenderer, CompanionState, build_pose_for_state
+
 logger = logging.getLogger("sylva.ui.whiplash")
 
 # Diagonal top-left handle orientation (-135 deg in screen coordinates).
@@ -183,6 +185,7 @@ class WhiplashPhysics:
         self.handle_angle = BASE_HANDLE_ANGLE
 
         self.dragging = False
+        self.auto_controlled = False
         self._swing_active = False
         self._cracked_this_swing = False
         self._peak_handle_speed = 0.0
@@ -233,6 +236,7 @@ class WhiplashPhysics:
         self._smooth_vy = 0.0
         self.handle_angle = BASE_HANDLE_ANGLE
         self.dragging = False
+        self.auto_controlled = False
         self.reset_swing_state()
         self.trails.clear()
         self.bursts.clear()
@@ -291,7 +295,7 @@ class WhiplashPhysics:
         self.handle_speed = math.hypot(self._smooth_vx, self._smooth_vy)
 
         # Single-crack-per-strong-left-swing gesture tracking
-        if self.dragging:
+        if self.dragging or self.auto_controlled:
             if self.handle_speed >= SWING_ARM_SPEED:
                 self._swing_slow_timer = 0.0
                 dir_x = self._smooth_vx / self.handle_speed
@@ -465,6 +469,188 @@ class WhiplashPhysics:
             )
 
 
+def pick_auto_whip_target(
+    bounds_width: float,
+    bounds_height: float,
+    whip_length_px: float,
+    current_pos: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    """Pick a random interior landing coordinate away from screen edges and corners."""
+    w = max(480.0, float(bounds_width))
+    h = max(360.0, float(bounds_height))
+
+    # Leave generous margin on the left so the extended whip tip stays inside the interior.
+    left_margin = min(w * 0.55, max(w * 0.22, 130.0 + whip_length_px * 0.78))
+    right_margin = max(240.0, w * 0.18)
+    min_x = min(left_margin, w * 0.50)
+    max_x = max(min_x + 24.0, w - right_margin)
+
+    top_margin = max(135.0, h * 0.20)
+    bottom_margin = max(175.0, h * 0.22)
+    min_y = min(top_margin, h * 0.45)
+    max_y = max(min_y + 24.0, h - bottom_margin)
+
+    best = (random.uniform(min_x, max_x), random.uniform(min_y, max_y))
+    if current_pos is None:
+        return best
+    for _ in range(6):
+        cand = (random.uniform(min_x, max_x), random.uniform(min_y, max_y))
+        if math.hypot(cand[0] - current_pos[0], cand[1] - current_pos[1]) >= 140.0:
+            return cand
+    return best
+
+
+class AutoWhipController:
+    """Drives Capsule Bot jumping and whipping random interior screen targets every interval."""
+
+    HANDLE_OFFSET_X = -20.0
+    HANDLE_OFFSET_Y = 4.0
+
+    def __init__(self, interval_sec: float = 3.0) -> None:
+        self.interval_sec = max(1.0, float(interval_sec))
+        self.active = False
+        self.char_x = 400.0
+        self.char_y = 300.0
+        self.ground_y = 300.0
+        self._start_x = 400.0
+        self._start_y = 300.0
+        self._target_x = 400.0
+        self._target_y = 300.0
+        self._cycle_elapsed = 0.0
+        self._jump_height = 84.0
+        self._cracked_recent_until = 0.0
+        self._elapsed_total = 0.0
+
+    def start(
+        self,
+        char_x: float,
+        char_y: float,
+        bounds_width: float,
+        bounds_height: float,
+        physics: WhiplashPhysics,
+        interval_sec: float | None = None,
+    ) -> None:
+        if interval_sec is not None:
+            self.interval_sec = max(1.0, float(interval_sec))
+        self.active = True
+        self.char_x = float(char_x)
+        self.char_y = float(char_y)
+        self.ground_y = float(char_y)
+        self._elapsed_total = 0.0
+        self._cracked_recent_until = 0.0
+        physics.reset_at(self.char_x + self.HANDLE_OFFSET_X, self.char_y + self.HANDLE_OFFSET_Y)
+        physics.auto_controlled = True
+        self._begin_cycle(bounds_width, bounds_height, physics)
+
+    def stop(self, physics: WhiplashPhysics) -> None:
+        self.active = False
+        physics.auto_controlled = False
+        physics.reset_swing_state()
+
+    def _begin_cycle(
+        self,
+        bounds_width: float,
+        bounds_height: float,
+        physics: WhiplashPhysics,
+    ) -> None:
+        self._cycle_elapsed = 0.0
+        self._start_x = self.char_x
+        self._start_y = self.char_y
+        tx, ty = pick_auto_whip_target(
+            bounds_width,
+            bounds_height,
+            physics.whip_length_px,
+            current_pos=(self.char_x, self.char_y),
+        )
+        self._target_x = tx
+        self._target_y = ty
+        self.ground_y = ty
+        physics.reset_swing_state()
+
+    def notify_cracked(self) -> None:
+        self._cracked_recent_until = self._elapsed_total + 0.45
+
+    def step(
+        self,
+        dt: float,
+        bounds_width: float,
+        bounds_height: float,
+        physics: WhiplashPhysics,
+    ) -> CompanionPose:
+        """Advance auto-jump whip cycle one frame and return the character CompanionPose."""
+        self._elapsed_total += dt
+        self._cycle_elapsed += dt
+        if self._cycle_elapsed >= self.interval_sec:
+            self._begin_cycle(bounds_width, bounds_height, physics)
+
+        t = self._cycle_elapsed
+        wind_x = min(bounds_width - 80.0, self._target_x + 165.0)
+        wind_y = max(90.0, self._target_y - 26.0)
+        snap_end_x = max(80.0, wind_x - 215.0)
+
+        tilt_deg = 0.0
+        landing_squash = 0.0
+        state = CompanionState.IDLE
+        show_feet = False
+        feet_phase = 0.0
+
+        if t < 0.42:
+            # Phase A: Parabolic hop to wind-up apex
+            u = max(0.0, min(1.0, t / 0.42))
+            ease = 1.0 - (1.0 - u) ** 2
+            self.char_x = self._start_x + (wind_x - self._start_x) * ease
+            base_y = self._start_y + (wind_y - self._start_y) * ease
+            self.char_y = base_y - 4.0 * self._jump_height * u * (1.0 - u)
+            tilt_deg = 12.0 * u
+            state = CompanionState.SURPRISED
+            show_feet = True
+            feet_phase = math.sin(u * math.pi)
+        elif t < 0.68:
+            # Phase B: Explosive leftward whip leap
+            k = max(0.0, min(1.0, (t - 0.42) / 0.26))
+            ease = 1.0 - (1.0 - k) ** 3
+            self.char_x = wind_x + (snap_end_x - wind_x) * ease
+            self.char_y = wind_y + (self._target_y - wind_y) * ease - 22.0 * math.sin(ease * math.pi)
+            tilt_deg = -15.0 * math.sin(ease * math.pi * 0.85)
+            state = CompanionState.ANGRY_T2
+            show_feet = True
+            feet_phase = -1.0
+        elif t < 1.05:
+            # Phase C: Arrest & settle onto landing spot with squash
+            k = max(0.0, min(1.0, (t - 0.68) / 0.37))
+            self.char_x = snap_end_x + (self._target_x - snap_end_x) * k
+            self.char_y = self._target_y
+            landing_squash = max(0.0, 0.55 * (1.0 - k / 0.75)) if k < 0.75 else 0.0
+            state = CompanionState.TAP_REACT if self._elapsed_total < self._cracked_recent_until else CompanionState.IDLE
+            tilt_deg = -6.0 * (1.0 - k)
+        else:
+            # Phase D: Rest gently on spot until next 3s jump
+            self.char_x = self._target_x
+            self.char_y = self._target_y
+            state = CompanionState.TAP_REACT if self._elapsed_total < self._cracked_recent_until else CompanionState.IDLE
+
+        physics.move_handle(self.char_x + self.HANDLE_OFFSET_X, self.char_y + self.HANDLE_OFFSET_Y)
+
+        tip = physics.nodes[-1]
+        gaze_x = max(-2.8, min(2.8, (tip.x - self.char_x) * 0.015))
+        gaze_y = max(-2.0, min(2.0, (tip.y - self.char_y) * 0.012))
+        pose = build_pose_for_state(
+            state=state,
+            elapsed_sec=self._elapsed_total,
+            gaze_x=gaze_x,
+            gaze_y=gaze_y,
+            facing=-1,
+            landing_squash=landing_squash,
+            walking=False,
+        )
+        pose.tilt_deg += tilt_deg
+        pose.show_shadow = False
+        if show_feet:
+            pose.show_feet = True
+            pose.feet_phase = feet_phase
+        return pose
+
+
 class WhiplashRenderer:
     """QPainter renderer for the real braided leather bullwhip and swing VFX."""
 
@@ -482,15 +668,26 @@ class WhiplashRenderer:
     CRACKER = QColor("#F3EBDC")
     CRACKER_TIP = QColor("#FFFDF8")
 
-    def render(self, painter: QPainter, physics: WhiplashPhysics) -> None:
+    def __init__(self) -> None:
+        self._companion_renderer = CompanionRenderer()
+
+    def render(
+        self,
+        painter: QPainter,
+        physics: WhiplashPhysics,
+        companion_pos: tuple[float, float] | None = None,
+        companion_pose: CompanionPose | None = None,
+        companion_ground_y: float | None = None,
+    ) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        # Near-invisible hit target around the handle so Windows WS_EX_LAYERED
-        # layered window always catches clicks smoothly while rest of desktop is click-through.
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 2))
-        painter.drawEllipse(QPointF(physics.handle_x, physics.handle_y), HANDLE_GRAB_RADIUS, HANDLE_GRAB_RADIUS)
+        if companion_pos is None:
+            # Near-invisible hit target around the handle so Windows WS_EX_LAYERED
+            # layered window always catches clicks smoothly while rest of desktop is click-through.
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 2))
+            painter.drawEllipse(QPointF(physics.handle_x, physics.handle_y), HANDLE_GRAB_RADIUS, HANDLE_GRAB_RADIUS)
 
         self._draw_whip_cord(painter, physics.nodes, list(physics.trails), physics.energy)
 
@@ -503,6 +700,21 @@ class WhiplashRenderer:
             painter.setBrush(QColor(255, 248, 232, alpha))
             painter.drawEllipse(QPointF(sp.x, sp.y), sp.size, sp.size)
 
+        if companion_pos is not None and companion_pose is not None:
+            cx, cy = companion_pos
+            gy = cy if companion_ground_y is None else companion_ground_y
+            height_above = max(0.0, gy - cy)
+            shadow_scale = max(0.45, 1.0 - height_above / 160.0)
+            shadow_alpha = max(20, int(62 * shadow_scale))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(32, 36, 61, shadow_alpha))
+            painter.drawEllipse(QPointF(cx, gy + 34.0), 22.0 * shadow_scale, 4.5 * shadow_scale)
+
+            painter.save()
+            painter.translate(cx - 48.0, cy - 48.0)
+            self._companion_renderer.render(painter, companion_pose, size=96.0)
+            painter.restore()
+
         wrist_swing = max(-0.5, min(0.5, -physics.handle_vx * 0.0005))
         self._draw_handle(
             painter,
@@ -512,6 +724,16 @@ class WhiplashRenderer:
             swing_intensity=physics.energy,
             wrist_swing=wrist_swing,
         )
+
+        if companion_pos is not None:
+            # Draw Capsule Bot's small Lavender hand gripping the bullwhip handle
+            painter.save()
+            painter.translate(physics.handle_x, physics.handle_y)
+            painter.rotate(math.degrees(physics.handle_angle))
+            painter.setPen(QPen(QColor("#5F4E8A"), 1.2))
+            painter.setBrush(QColor("#7663A6"))
+            painter.drawRoundedRect(QRectF(-8.0, -7.5, 13.0, 14.0), 5.5, 5.5)
+            painter.restore()
 
         painter.restore()
 

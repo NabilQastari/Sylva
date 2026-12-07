@@ -173,7 +173,9 @@ def test_companion_whiplash_locks_other_interactions_and_restores(qt_app: QAppli
 def test_settings_and_app_whiplash_toggle_and_lock(qt_app: QApplication, tmp_path: Path) -> None:
     cfg = load_config(root_dir=tmp_path)
     assert cfg.hotkeys.toggle_whiplash == "Ctrl+Alt+W"
+    assert cfg.hotkeys.toggle_whiplash_auto == "Ctrl+Shift+Alt+W"
     assert cfg.whiplash_skill.enabled is True
+    assert cfg.whiplash_skill.auto_interval_sec == 3.0
 
     saved: list = []
     win = show_settings_window(
@@ -189,7 +191,9 @@ def test_settings_and_app_whiplash_toggle_and_lock(qt_app: QApplication, tmp_pat
     win.toggle_whiplash_sfx.setChecked(False)
     win.spin_whiplash_length.setValue(300)
     win.spin_whiplash_gravity.setValue(140)
+    win.spin_whiplash_interval.setValue(4)
     win.hk_toggle_whiplash.setText("Ctrl+Alt+Q")
+    win.hk_toggle_whiplash_auto.setText("Ctrl+Shift+Alt+Q")
     qt_app.processEvents()
     assert win.whiplash_accordion.status_lbl.text() == "Nonaktif"
 
@@ -200,7 +204,9 @@ def test_settings_and_app_whiplash_toggle_and_lock(qt_app: QApplication, tmp_pat
     assert saved[0].whiplash_skill.sfx_enabled is False
     assert saved[0].whiplash_skill.whip_length_px == 300
     assert saved[0].whiplash_skill.gravity_scale == 1.4
+    assert saved[0].whiplash_skill.auto_interval_sec == 4.0
     assert saved[0].hotkeys.toggle_whiplash == "Ctrl+Alt+Q"
+    assert saved[0].hotkeys.toggle_whiplash_auto == "Ctrl+Shift+Alt+Q"
 
     # App wiring test
     cfg.visual_mode = VisualMode.DESKTOP_COMPANION
@@ -224,5 +230,111 @@ def test_settings_and_app_whiplash_toggle_and_lock(qt_app: QApplication, tmp_pat
     assert app._whiplash_active is False
     app._drain_ui_queue()
     assert app._companion.is_whiplash_active is False
+
+    app._companion.shutdown()
+
+
+def test_auto_whip_target_interior_and_3s_jump_crack_cycle(qt_app: QApplication) -> None:
+    from sylva.ui.whiplash import AutoWhipController, pick_auto_whip_target
+
+    w, h, whip_len = 1920.0, 1080.0, 255.0
+    for _ in range(40):
+        tx, ty = pick_auto_whip_target(w, h, whip_len)
+        assert tx >= 280.0
+        assert tx <= w - 240.0
+        assert ty >= 135.0
+        assert ty <= h - 175.0
+
+    phys = WhiplashPhysics(handle_x=900.0, handle_y=500.0, whip_length_px=whip_len)
+    ctrl = AutoWhipController(interval_sec=3.0)
+    ctrl.start(900.0, 500.0, w, h, phys)
+
+    cracks_cycle1 = 0
+    now = 10.0
+    pose = None
+    for _ in range(180):  # ~2.88s
+        dt = 0.016
+        now += dt
+        pose = ctrl.step(dt, w, h, phys)
+        if phys.step(dt, w, h, now=now):
+            ctrl.notify_cracked()
+            cracks_cycle1 += 1
+    assert cracks_cycle1 == 1
+    assert pose is not None
+
+    # Render character holding whip cleanly
+    img = QImage(int(w), int(h), QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(img)
+    WhiplashRenderer().render(
+        painter,
+        phys,
+        companion_pos=(ctrl.char_x, ctrl.char_y),
+        companion_pose=pose,
+        companion_ground_y=ctrl.ground_y,
+    )
+    painter.end()
+    assert img.pixelColor(round(ctrl.char_x), round(ctrl.char_y)).alpha() > 200
+
+    # Advancing past 3.0s runs second jump and second single crack
+    cracks_cycle2 = 0
+    for _ in range(185):
+        dt = 0.016
+        now += dt
+        ctrl.step(dt, w, h, phys)
+        if phys.step(dt, w, h, now=now):
+            ctrl.notify_cracked()
+            cracks_cycle2 += 1
+    assert cracks_cycle2 == 1
+
+
+def test_global_input_stop_watcher_and_app_auto_whip(qt_app: QApplication, tmp_path: Path) -> None:
+    from sylva.system.hotkeys import parse_hotkey
+    from sylva.system.input_watcher import GlobalInputStopWatcher
+
+    mods, vk = parse_hotkey("Ctrl+Shift+Alt+W")
+    assert vk == ord("W")
+    assert mods != 0
+
+    stopped: list[bool] = []
+    watcher = GlobalInputStopWatcher(on_stop=lambda: stopped.append(True))
+    watcher.start(now=100.0, install_hooks=False)
+
+    # Releasing/repeating activation chord keys within grace window does NOT stop
+    assert watcher.handle_key_press("w", now=100.10) is False
+    assert watcher.handle_key_press("ctrl_l", now=100.20) is False
+    assert stopped == []
+
+    # Pressing any key stops immediately (even within grace for non-chord keys, or after grace)
+    assert watcher.handle_key_press("a", now=100.25) is True
+    assert stopped == [True]
+    assert watcher.is_watching is False
+
+    # Mouse click after short mouse grace also stops
+    watcher.start(now=200.0, install_hooks=False)
+    assert watcher.handle_mouse_click(pressed=False, now=200.5) is False
+    assert watcher.handle_mouse_click(pressed=True, now=200.3) is True
+    assert len(stopped) == 2
+
+    # App wiring for Ctrl+Shift+Alt+W variant + click stop
+    cfg = load_config(root_dir=tmp_path)
+    cfg.visual_mode = VisualMode.DESKTOP_COMPANION
+    app = SylvaApp(config=cfg, brain=MagicMock(), notifier=MagicMock())
+    app.sync_visual_mode_ui()
+    assert app._companion is not None
+
+    app.toggle_whiplash_auto_mode()
+    assert app._whiplash_active is True
+    assert app._whiplash_variant == "auto_jump"
+    app._drain_ui_queue()
+    assert app._companion.is_whiplash_active is True
+    assert app._companion.whiplash_variant == "auto_jump"
+
+    # Mouse click on companion stops auto_jump cleanly
+    _send_mouse(app._companion, QMouseEvent.Type.MouseButtonPress, QPoint(50, 50), Qt.MouseButton.LeftButton)
+    app._drain_ui_queue()
+    assert app._whiplash_active is False
+    assert app._companion.is_whiplash_active is False
+    assert app._companion.width() == COMPANION_SIZE
 
     app._companion.shutdown()

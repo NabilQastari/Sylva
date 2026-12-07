@@ -65,6 +65,7 @@ class HotkeyConfig(BaseModel):
     emergency_stop: str = "Ctrl+Alt+X"
     open_settings: str = "Ctrl+Alt+S"
     toggle_whiplash: str = "Ctrl+Alt+W"
+    toggle_whiplash_auto: str = "Ctrl+Shift+Alt+W"
 
 
 class CaptureConfig(BaseModel):
@@ -126,6 +127,7 @@ class WhiplashSkillConfig(BaseModel):
     whip_length_px: int = Field(default=255, ge=160, le=380)
     gravity_scale: float = Field(default=1.15, ge=0.4, le=2.5)
     sfx_enabled: bool = True
+    auto_interval_sec: float = Field(default=3.0, ge=1.0, le=15.0)
 
 
 class NotificationConfig(BaseModel):

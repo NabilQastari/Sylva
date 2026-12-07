@@ -32,6 +32,7 @@ from sylva.storage import StorageManager, configure_logging
 from sylva.system.autostart import is_autostart_enabled, set_autostart_enabled
 from sylva.system.executor import ActionExecutor
 from sylva.system.hotkeys import GlobalHotkeyManager
+from sylva.system.input_watcher import GlobalInputStopWatcher
 from sylva.system.safety import SafetyDecision, SafetyGuard
 from sylva.ui.app_icon import apply_windows_app_id, load_app_icon
 from sylva.ui.detail_popup import show_detail_popup
@@ -252,6 +253,8 @@ class SylvaApp:
         self._shutdown_lock = threading.Lock()
         self._qt_shutdown_bridge = None
         self._whiplash_active = False
+        self._whiplash_variant = "manual"
+        self._input_stop_watcher = GlobalInputStopWatcher(on_stop=self.stop_whiplash_auto_mode)
         self._running = False
 
     def get_pending_full_answer(self, request_id: str) -> str:
@@ -274,6 +277,7 @@ class SylvaApp:
                 whip_length_px=self.config.whiplash_skill.whip_length_px,
                 gravity_scale=self.config.whiplash_skill.gravity_scale,
                 sfx_enabled=self.config.whiplash_skill.sfx_enabled,
+                auto_interval_sec=self.config.whiplash_skill.auto_interval_sec,
             )
             self._companion.configure_idle_play(
                 enabled=self.config.companion.idle_play_enabled,
@@ -285,7 +289,15 @@ class SylvaApp:
             )
             if not self.config.whiplash_skill.enabled:
                 self._whiplash_active = False
-            self._companion.set_whiplash_active(self._whiplash_active)
+                self._whiplash_variant = "manual"
+                self._input_stop_watcher.stop()
+            variant_now = self._whiplash_variant
+            on_stop_cb = self.stop_whiplash_auto_mode if variant_now == "auto_jump" else None
+            self._companion.set_whiplash_active(
+                self._whiplash_active,
+                variant=variant_now,
+                on_auto_stop=on_stop_cb,
+            )
             if not self._whiplash_active:
                 self._companion.spawn_at_default(show_now=True)
             if self._chat_window is not None:
@@ -296,6 +308,8 @@ class SylvaApp:
             return self._companion
 
         self._whiplash_active = False
+        self._whiplash_variant = "manual"
+        self._input_stop_watcher.stop()
         if self._companion is not None:
             self._companion.shutdown()
             self._companion = None
@@ -350,6 +364,8 @@ class SylvaApp:
         self.safety.trigger_abort()
         if self._whiplash_active:
             self._whiplash_active = False
+            self._whiplash_variant = "manual"
+            self._input_stop_watcher.stop()
             if self._companion is not None:
                 self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(False))
             if self._tray:
@@ -361,7 +377,7 @@ class SylvaApp:
         )
 
     def toggle_whiplash_mode(self) -> None:
-        """Toggle Desktop Companion Whiplash Mode ON/OFF from global hotkey or tray."""
+        """Toggle manual Desktop Companion Whiplash Mode ON/OFF from global hotkey or tray."""
         if not self.config.whiplash_skill.enabled:
             self.notifier.notify_info(
                 title=f"{self.config.app_display_name}: Whiplash Nonaktif",
@@ -374,9 +390,60 @@ class SylvaApp:
                 message="Whiplash Mode hanya tersedia saat Visual Mode = Desktop Companion.",
             )
             return
-        self._whiplash_active = not self._whiplash_active
-        target = self._whiplash_active
-        self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(target))
+        self._input_stop_watcher.stop()
+        if self._whiplash_active and self._whiplash_variant == "manual":
+            self._whiplash_active = False
+            self._whiplash_variant = "manual"
+            self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(False))
+        else:
+            self._whiplash_active = True
+            self._whiplash_variant = "manual"
+            self._enqueue_ui(
+                lambda: self._companion and self._companion.set_whiplash_active(True, variant="manual")
+            )
+        if self._tray:
+            self._tray.refresh_mode(self.get_mode())
+
+    def stop_whiplash_auto_mode(self) -> None:
+        """Exit Auto-Jump Whiplash variant cleanly when any user input occurs."""
+        self._input_stop_watcher.stop()
+        if not (self._whiplash_active and self._whiplash_variant == "auto_jump"):
+            return
+        self._whiplash_active = False
+        self._whiplash_variant = "manual"
+        if self._companion is not None:
+            self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(False))
+        if self._tray:
+            self._tray.refresh_mode(self.get_mode())
+
+    def toggle_whiplash_auto_mode(self) -> None:
+        """Toggle Auto-Jump Whiplash variant ON/OFF (character holds whip, jumps & whips every 3s)."""
+        if not self.config.whiplash_skill.enabled:
+            self.notifier.notify_info(
+                title=f"{self.config.app_display_name}: Whiplash Nonaktif",
+                message="Aktifkan dulu Whiplash Mode di Settings -> Skills Mode.",
+            )
+            return
+        if self.config.visual_mode != VisualMode.DESKTOP_COMPANION or self._companion is None:
+            self.notifier.notify_info(
+                title=f"{self.config.app_display_name}: Whiplash Auto-Jump",
+                message="Whiplash Mode hanya tersedia saat Visual Mode = Desktop Companion.",
+            )
+            return
+        if self._whiplash_active and self._whiplash_variant == "auto_jump":
+            self.stop_whiplash_auto_mode()
+            return
+        self._whiplash_active = True
+        self._whiplash_variant = "auto_jump"
+        self._enqueue_ui(
+            lambda: self._companion
+            and self._companion.set_whiplash_active(
+                True,
+                variant="auto_jump",
+                on_auto_stop=self.stop_whiplash_auto_mode,
+            )
+        )
+        self._input_stop_watcher.start(install_hooks=self._running)
         if self._tray:
             self._tray.refresh_mode(self.get_mode())
 
@@ -562,6 +629,8 @@ class SylvaApp:
 
         if not updated_cfg.whiplash_skill.enabled or updated_cfg.visual_mode != VisualMode.DESKTOP_COMPANION:
             self._whiplash_active = False
+            self._whiplash_variant = "manual"
+            self._input_stop_watcher.stop()
         if self._companion is not None:
             self._enqueue_ui(
                 lambda: self._companion
@@ -570,6 +639,7 @@ class SylvaApp:
                     whip_length_px=updated_cfg.whiplash_skill.whip_length_px,
                     gravity_scale=updated_cfg.whiplash_skill.gravity_scale,
                     sfx_enabled=updated_cfg.whiplash_skill.sfx_enabled,
+                    auto_interval_sec=updated_cfg.whiplash_skill.auto_interval_sec,
                 )
             )
 
@@ -619,6 +689,7 @@ class SylvaApp:
             (self.config.hotkeys.emergency_stop, self.trigger_emergency_stop),
             (self.config.hotkeys.open_settings, self.open_settings),
             (self.config.hotkeys.toggle_whiplash, self.toggle_whiplash_mode),
+            (self.config.hotkeys.toggle_whiplash_auto, self.toggle_whiplash_auto_mode),
         ]
 
     def reset_memory(self) -> None:
@@ -907,7 +978,9 @@ class SylvaApp:
             on_quick_prompt=self.open_quick_prompt,
             on_quick_chat=self.toggle_quick_chat,
             on_toggle_whiplash=self.toggle_whiplash_mode,
-            is_whiplash_active=lambda: self._whiplash_active,
+            is_whiplash_active=lambda: self._whiplash_active and self._whiplash_variant == "manual",
+            on_toggle_whiplash_auto=self.toggle_whiplash_auto_mode,
+            is_whiplash_auto_active=lambda: self._whiplash_active and self._whiplash_variant == "auto_jump",
             on_settings=self.open_settings,
             on_set_mode=lambda m: self.set_mode(m, notify=True),
             on_reset_memory=self.reset_memory,
@@ -986,6 +1059,7 @@ class SylvaApp:
                 self._enqueue_ui(self._shutdown_qt_ui)
 
         self._hotkeys.stop()
+        self._input_stop_watcher.stop()
         if self._tray:
             self._tray.stop()
         if self._async_loop and self._async_loop.is_running():

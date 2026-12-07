@@ -14,7 +14,7 @@ from PySide6.QtGui import QCursor, QGuiApplication, QMouseEvent, QPainter
 from PySide6.QtWidgets import QWidget
 
 from sylva.config import DEFAULT_ROOT_DIR, OperatingMode
-from sylva.ui.whiplash import WhiplashPhysics, WhiplashRenderer, WhipSfxPlayer
+from sylva.ui.whiplash import AutoWhipController, WhiplashPhysics, WhiplashRenderer, WhipSfxPlayer
 from sylva.ui.companion_bubbles import (
     CompanionMicroBubble,
     CompanionOutputBubble,
@@ -22,6 +22,7 @@ from sylva.ui.companion_bubbles import (
     CompanionThinkingBubble,
 )
 from sylva.ui.companion_renderer import (
+    CompanionPose,
     CompanionRenderer,
     CompanionState,
     build_pose_for_state,
@@ -280,9 +281,13 @@ class DesktopCompanionWidget(QWidget):
 
         # Whiplash skill mode state (transforms character into real bullwhip & locks other interactions)
         self._whiplash_active = False
+        self._whiplash_variant = "manual"
         self._whiplash_root_dir = DEFAULT_ROOT_DIR
         self._whiplash_physics = WhiplashPhysics()
         self._whiplash_renderer = WhiplashRenderer()
+        self._auto_whip = AutoWhipController(interval_sec=3.0)
+        self._auto_whip_pose: CompanionPose | None = None
+        self._on_auto_whip_input_stop: Callable[[], None] | None = None
         self._whiplash_sfx = WhipSfxPlayer(
             self._whiplash_root_dir / "assets" / "sfx" / "whip_crack.mp3",
             enabled=True,
@@ -319,16 +324,22 @@ class DesktopCompanionWidget(QWidget):
     def is_whiplash_active(self) -> bool:
         return self._whiplash_active
 
+    @property
+    def whiplash_variant(self) -> str:
+        return self._whiplash_variant
+
     def configure_whiplash(
         self,
         root_dir: Path | None = None,
         whip_length_px: int = 255,
         gravity_scale: float = 1.15,
         sfx_enabled: bool = True,
+        auto_interval_sec: float = 3.0,
     ) -> None:
-        """Apply Whiplash physics and SFX settings."""
+        """Apply Whiplash physics, auto-jump interval, and SFX settings."""
         self._whiplash_physics.whip_length_px = max(160.0, min(380.0, float(whip_length_px)))
         self._whiplash_physics.gravity_scale = max(0.4, min(2.5, float(gravity_scale)))
+        self._auto_whip.interval_sec = max(1.0, min(15.0, float(auto_interval_sec)))
         if root_dir is not None and Path(root_dir) != self._whiplash_root_dir:
             self._whiplash_root_dir = Path(root_dir)
             self._whiplash_sfx.close()
@@ -341,10 +352,18 @@ class DesktopCompanionWidget(QWidget):
         else:
             self._whiplash_sfx.enabled = bool(sfx_enabled)
 
-    def set_whiplash_active(self, active: bool) -> bool:
-        """Toggle Whiplash Mode ON/OFF; locks all other companion interactions while active."""
+    def set_whiplash_active(
+        self,
+        active: bool,
+        variant: str = "manual",
+        on_auto_stop: Callable[[], None] | None = None,
+    ) -> bool:
+        """Toggle Whiplash Mode ('manual' or 'auto_jump') ON/OFF; locks other interactions while active."""
         target = bool(active)
-        if target == self._whiplash_active:
+        norm_variant = "auto_jump" if variant == "auto_jump" else "manual"
+        if target == self._whiplash_active and (not target or norm_variant == self._whiplash_variant):
+            if target and norm_variant == "auto_jump" and on_auto_stop is not None:
+                self._on_auto_whip_input_stop = on_auto_stop
             return self._whiplash_active
 
         geom = self._screen_geom()
@@ -365,17 +384,38 @@ class DesktopCompanionWidget(QWidget):
             if self._chat_window is not None and self._chat_window.isVisible():
                 self._chat_window.hide()
 
-            center_x = self._pos_x + COMPANION_SIZE / 2.0
-            center_y = self._pos_y + COMPANION_SIZE / 2.0
-            local_x = max(64.0, min(float(geom.width() - 64), center_x - float(geom.left())))
-            local_y = max(64.0, min(float(geom.height() - 120), center_y - float(geom.top())))
+            if self._whiplash_active:
+                local_x = self._auto_whip.char_x if self._whiplash_variant == "auto_jump" else self._whiplash_physics.handle_x
+                local_y = self._auto_whip.char_y if self._whiplash_variant == "auto_jump" else self._whiplash_physics.handle_y
+            else:
+                center_x = self._pos_x + COMPANION_SIZE / 2.0
+                center_y = self._pos_y + COMPANION_SIZE / 2.0
+                local_x = max(120.0, min(float(geom.width() - 120), center_x - float(geom.left())))
+                local_y = max(120.0, min(float(geom.height() - 150), center_y - float(geom.top())))
 
             self._whiplash_active = True
+            self._whiplash_variant = norm_variant
+            self._on_auto_whip_input_stop = on_auto_stop if norm_variant == "auto_jump" else None
             self._set_motion("idle")
             self._set_state(self._resting_state())
             self.setFixedSize(geom.size())
             self.move(geom.topLeft())
-            self._whiplash_physics.reset_at(local_x, local_y)
+
+            if norm_variant == "auto_jump":
+                self._whiplash_physics.end_drag()
+                self._auto_whip.start(
+                    local_x,
+                    local_y,
+                    float(geom.width()),
+                    float(geom.height()),
+                    self._whiplash_physics,
+                )
+                self._auto_whip_pose = build_pose_for_state(CompanionState.IDLE, facing=-1)
+            else:
+                self._auto_whip.stop(self._whiplash_physics)
+                self._auto_whip_pose = None
+                self._whiplash_physics.reset_at(local_x, local_y)
+
             self._whiplash_sfx.start()
             self.setCursor(Qt.CursorShape.ArrowCursor)
             self.show()
@@ -383,11 +423,18 @@ class DesktopCompanionWidget(QWidget):
             self.update()
             return True
 
-        global_hx = geom.left() + self._whiplash_physics.handle_x - COMPANION_SIZE / 2.0
-        global_hy = geom.top() + self._whiplash_physics.handle_y - COMPANION_SIZE / 2.0
+        was_auto = self._whiplash_variant == "auto_jump"
+        last_x = self._auto_whip.char_x if was_auto else self._whiplash_physics.handle_x
+        last_y = self._auto_whip.char_y if was_auto else self._whiplash_physics.handle_y
+        global_hx = geom.left() + last_x - COMPANION_SIZE / 2.0
+        global_hy = geom.top() + last_y - COMPANION_SIZE / 2.0
         restored = self._clamp_to_screen(QPoint(round(global_hx), round(global_hy)), geom)
 
         self._whiplash_active = False
+        self._whiplash_variant = "manual"
+        self._on_auto_whip_input_stop = None
+        self._auto_whip.stop(self._whiplash_physics)
+        self._auto_whip_pose = None
         self._whiplash_physics.end_drag()
         self.setFixedSize(COMPANION_SIZE, COMPANION_SIZE)
         self._pos_x = float(restored.x())
@@ -1028,6 +1075,14 @@ class DesktopCompanionWidget(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._whiplash_active:
+            if self._whiplash_variant == "auto_jump":
+                cb = self._on_auto_whip_input_stop
+                if cb is not None:
+                    cb()
+                else:
+                    self.set_whiplash_active(False)
+                event.accept()
+                return
             if event.button() == Qt.MouseButton.LeftButton:
                 pos = event.position()
                 if self._whiplash_physics.hit_test_handle(pos.x(), pos.y()):
@@ -1078,6 +1133,10 @@ class DesktopCompanionWidget(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._whiplash_active:
+            if self._whiplash_variant == "auto_jump":
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                event.accept()
+                return
             pos = event.position()
             if self._whiplash_physics.dragging and (event.buttons() & Qt.MouseButton.LeftButton):
                 hx = max(42.0, min(float(self.width() - 42), float(pos.x())))
@@ -1244,7 +1303,16 @@ class DesktopCompanionWidget(QWidget):
         self._last_tick_at = now
 
         if self._whiplash_active:
+            if self._whiplash_variant == "auto_jump" and self._auto_whip.active:
+                self._auto_whip_pose = self._auto_whip.step(
+                    dt,
+                    float(self.width()),
+                    float(self.height()),
+                    self._whiplash_physics,
+                )
             if self._whiplash_physics.step(dt, float(self.width()), float(self.height()), now=now):
+                if self._whiplash_variant == "auto_jump":
+                    self._auto_whip.notify_cracked()
                 self._whiplash_sfx.play()
             self.update()
             return
@@ -1843,7 +1911,16 @@ class DesktopCompanionWidget(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         if self._whiplash_active:
             painter = QPainter(self)
-            self._whiplash_renderer.render(painter, self._whiplash_physics)
+            if self._whiplash_variant == "auto_jump":
+                self._whiplash_renderer.render(
+                    painter,
+                    self._whiplash_physics,
+                    companion_pos=(self._auto_whip.char_x, self._auto_whip.char_y),
+                    companion_pose=self._auto_whip_pose,
+                    companion_ground_y=self._auto_whip.ground_y,
+                )
+            else:
+                self._whiplash_renderer.render(painter, self._whiplash_physics)
             return
 
         now = time.monotonic()

@@ -424,9 +424,11 @@ class SettingsWindow(QWidget):
         whip_sub = self.whiplash_accordion.content_layout
         self.toggle_whiplash_enabled = BorderlessToggle(config.whiplash_skill.enabled)
         self.hk_toggle_whiplash = make_borderless_line_edit(config.hotkeys.toggle_whiplash, mono=True)
+        self.hk_toggle_whiplash_auto = make_borderless_line_edit(config.hotkeys.toggle_whiplash_auto, mono=True)
         self.toggle_whiplash_sfx = BorderlessToggle(config.whiplash_skill.sfx_enabled)
         self.spin_whiplash_length = make_borderless_spin(config.whiplash_skill.whip_length_px, 160, 380)
         self.spin_whiplash_gravity = make_borderless_spin(round(config.whiplash_skill.gravity_scale * 100), 40, 250)
+        self.spin_whiplash_interval = make_borderless_spin(round(config.whiplash_skill.auto_interval_sec), 1, 15)
 
         self.toggle_whiplash_enabled.toggled.connect(
             lambda checked: self.whiplash_accordion.setStatusText("Aktif" if checked else "Nonaktif")
@@ -441,6 +443,16 @@ class SettingsWindow(QWidget):
             "Shortcut Whiplash Mode",
             "Tekan untuk mengaktifkan atau keluar dari Whiplash Mode",
             self._wrap_well(self.hk_toggle_whiplash, 180),
+        ))
+        whip_sub.addLayout(self._row(
+            "Shortcut Auto-Whip (Lompat Acak)",
+            "Karakter memegang whip, lompat & mencambuk area acak tiap beberapa detik hingga ada input",
+            self._wrap_well(self.hk_toggle_whiplash_auto, 180),
+        ))
+        whip_sub.addLayout(self._row(
+            "Interval Auto-Whip (detik)",
+            "Jeda antar lompatan cambuk otomatis (1 - 15 detik)",
+            self._wrap_well(self.spin_whiplash_interval, 84),
         ))
         whip_sub.addLayout(self._row(
             "Efek Suara Cambuk (SFX)",
@@ -766,6 +778,7 @@ class SettingsWindow(QWidget):
             "Emergency stop": self.hk_emergency_stop.text().strip(),
             "Buka settings": self.hk_open_settings.text().strip(),
             "Whiplash Mode": self.hk_toggle_whiplash.text().strip(),
+            "Whiplash Auto-Jump": self.hk_toggle_whiplash_auto.text().strip(),
         }
         for label, value in bindings.items():
             try:
@@ -792,6 +805,7 @@ class SettingsWindow(QWidget):
         updated.whiplash_skill.sfx_enabled = self.toggle_whiplash_sfx.isChecked()
         updated.whiplash_skill.whip_length_px = int(self.spin_whiplash_length.value())
         updated.whiplash_skill.gravity_scale = round(float(self.spin_whiplash_gravity.value()) / 100.0, 2)
+        updated.whiplash_skill.auto_interval_sec = float(self.spin_whiplash_interval.value())
         updated.model = str(self.combo_model.currentData() or self.combo_model.currentText())
         updated.default_mode = OperatingMode(str(self.combo_mode.currentData()))
         updated.capture.max_image_width = int(self.combo_width.currentData())
@@ -808,6 +822,7 @@ class SettingsWindow(QWidget):
         updated.hotkeys.emergency_stop = bindings["Emergency stop"]
         updated.hotkeys.open_settings = bindings["Buka settings"]
         updated.hotkeys.toggle_whiplash = bindings["Whiplash Mode"]
+        updated.hotkeys.toggle_whiplash_auto = bindings["Whiplash Auto-Jump"]
 
         autostart_val = self.toggle_autostart.isChecked()
         self.close()
