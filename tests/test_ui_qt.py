@@ -210,5 +210,55 @@ def test_settings_window_account_quota_indicator(qt_app: QApplication, tmp_path:
     assert win.quota_groups_host.isVisibleTo(win) is False
     assert win.quota_message_lbl.isVisibleTo(win) is True
     assert win.quota_message_lbl.text() == "Sesi agy berakhir."
+
+    assert win.toggle_show_quota.isChecked() is True
+    win.toggle_show_quota.setChecked(False)
+    qt_app.processEvents()
+    assert win.quota_well.isVisibleTo(win) is False
+    assert win.quota_refresh_btn.isVisibleTo(win) is False
+    assert win.quota_status_lbl.text() == "Nonaktif"
+
+    win.toggle_show_quota.setChecked(True)
+    for _ in range(30):
+        qt_app.processEvents()
+        if not win._quota_timer.isActive():
+            break
+        qt_app.thread().msleep(20)
+    assert win.quota_well.isVisibleTo(win) is True
+    assert win.quota_refresh_btn.isVisibleTo(win) is True
+    assert call_count == 3
+
     win.close()
     qt_app.processEvents()
+
+
+def test_settings_window_quota_disabled_skips_fetch_and_saves(
+    qt_app: QApplication, tmp_path: Path
+) -> None:
+    cfg = load_config(root_dir=tmp_path)
+    cfg.show_account_quota = False
+    saved: list = []
+    calls = 0
+
+    def fake_fetcher() -> QuotaSnapshot:
+        nonlocal calls
+        calls += 1
+        return QuotaSnapshot(ok=True, fetched_at="17:00")
+
+    win = show_settings_window(
+        config=cfg,
+        current_mode=OperatingMode.READ_ONLY,
+        autostart_enabled=False,
+        on_save=lambda new_cfg, _auto: saved.append(new_cfg),
+        quota_fetcher=fake_fetcher,
+    )
+    qt_app.processEvents()
+    assert calls == 0
+    assert win.toggle_show_quota.isChecked() is False
+    assert win.quota_well.isVisibleTo(win) is False
+    assert win.quota_status_lbl.text() == "Nonaktif"
+
+    win.save_btn.click()
+    qt_app.processEvents()
+    assert len(saved) == 1
+    assert saved[0].show_account_quota is False

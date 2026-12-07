@@ -158,6 +158,7 @@ class AppConfig(BaseModel):
     agy_reuse_session: bool = False
     agy_timeout_seconds: int = Field(default=120, ge=15, le=600)
     concise_direct_answer: bool = True
+    show_account_quota: bool = True
     hotkeys: HotkeyConfig = Field(default_factory=HotkeyConfig)
     capture: CaptureConfig = Field(default_factory=CaptureConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)

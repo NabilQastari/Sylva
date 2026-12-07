@@ -11,6 +11,7 @@
   "agy_reuse_session": false,
   "agy_timeout_seconds": 120,
   "concise_direct_answer": true,
+  "show_account_quota": true,
   "hotkeys": {
     "analyze": "Ctrl+Shift+Space",
     "cycle_mode": "Ctrl+Alt+M",

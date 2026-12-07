@@ -160,6 +160,7 @@ class SettingsWindow(QWidget):
         self._base_config = config.model_copy(deep=True)
         self._on_save = on_save
         self._quota_fetcher = quota_fetcher
+        self._auto_load_quota = auto_load_quota
         self._drag_offset: QPoint | None = None
         self._closing = False
         self._quota_request_seq = 0
@@ -271,6 +272,11 @@ class SettingsWindow(QWidget):
         )
         self.quota_refresh_btn.clicked.connect(self.refresh_quota)
         quota_hdr.addWidget(self.quota_refresh_btn)
+
+        self.toggle_show_quota = BorderlessToggle(config.show_account_quota)
+        self.toggle_show_quota.setToolTip("Tampilkan atau sembunyikan indikator kuota akun")
+        self.toggle_show_quota.toggled.connect(self._on_quota_visibility_toggled)
+        quota_hdr.addWidget(self.toggle_show_quota)
         g_quota.addLayout(quota_hdr)
 
         self.quota_well = InnerShadowWell(radius=10, parent=body)
@@ -517,8 +523,11 @@ class SettingsWindow(QWidget):
 
         self.apply_visual_mode_theme(config.visual_mode == VisualMode.DESKTOP_COMPANION)
 
-        if auto_load_quota:
-            self.refresh_quota()
+        if config.show_account_quota:
+            if auto_load_quota:
+                self.refresh_quota()
+        else:
+            self._on_quota_visibility_toggled(False)
 
     def _wrap_well(self, widget: QWidget, width: int | None = None) -> InnerShadowWell:
         well = wrap_in_inner_well(widget, width)
@@ -774,6 +783,7 @@ class SettingsWindow(QWidget):
         updated.companion.sleep_enabled = self.toggle_companion_sleep.isChecked()
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
         updated.concise_direct_answer = self.toggle_concise_answer.isChecked()
+        updated.show_account_quota = self.toggle_show_quota.isChecked()
         updated.study_helper.enabled = self.toggle_study_helper.isChecked()
         updated.whiplash_skill.enabled = self.toggle_whiplash_enabled.isChecked()
         updated.whiplash_skill.sfx_enabled = self.toggle_whiplash_sfx.isChecked()
@@ -817,9 +827,35 @@ class SettingsWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._drag_offset = None
 
+    def _on_quota_visibility_toggled(self, visible: bool) -> None:
+        """Show or hide the Account Quota card and skip background polling when disabled."""
+        if not visible:
+            self._quota_request_seq += 1
+            self._quota_pending = None
+            self._quota_timer.stop()
+            self.quota_well.setVisible(False)
+            self.quota_refresh_btn.setVisible(False)
+            self.quota_status_lbl.setText("Nonaktif")
+            return
+
+        self.quota_well.setVisible(True)
+        self.quota_refresh_btn.setVisible(True)
+        snap = self._last_quota_snapshot
+        if snap is not None and snap.ok and snap.groups:
+            self.quota_status_lbl.setText(
+                f"Diperbarui {snap.fetched_at}" if snap.fetched_at else "Aktif"
+            )
+            return
+        if self._auto_load_quota or self._quota_fetcher is not None:
+            self.refresh_quota()
+        else:
+            self.quota_status_lbl.setText("Siap")
+            self.quota_message_lbl.setText("Klik Muat ulang untuk memeriksa sisa kuota akun agy.")
+            self.quota_message_lbl.setVisible(True)
+
     def refresh_quota(self) -> None:
         """Query account token quota asynchronously without blocking the Qt UI thread."""
-        if self._closing:
+        if self._closing or not self.toggle_show_quota.isChecked():
             return
 
         if self._quota_fetcher is None and self._base_config.ai_provider != "agy_cli":
