@@ -6,13 +6,15 @@ import math
 import random
 import time
 from collections import deque
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QMouseEvent, QPainter
 from PySide6.QtWidgets import QWidget
 
-from sylva.config import OperatingMode
+from sylva.config import DEFAULT_ROOT_DIR, OperatingMode
+from sylva.ui.whiplash import WhiplashPhysics, WhiplashRenderer, WhipSfxPlayer
 from sylva.ui.companion_bubbles import (
     CompanionMicroBubble,
     CompanionOutputBubble,
@@ -276,6 +278,16 @@ class DesktopCompanionWidget(QWidget):
         self._climb_start_y = 0.0
         self._climb_target_y = 0.0
 
+        # Whiplash skill mode state (transforms character into real bullwhip & locks other interactions)
+        self._whiplash_active = False
+        self._whiplash_root_dir = DEFAULT_ROOT_DIR
+        self._whiplash_physics = WhiplashPhysics()
+        self._whiplash_renderer = WhiplashRenderer()
+        self._whiplash_sfx = WhipSfxPlayer(
+            self._whiplash_root_dir / "assets" / "sfx" / "whip_crack.mp3",
+            enabled=True,
+        )
+
         # Anchored UI children
         self._micro_bubble = CompanionMicroBubble()
         self._thinking_bubble = CompanionThinkingBubble()
@@ -301,7 +313,95 @@ class DesktopCompanionWidget(QWidget):
         return QRect(0, 0, 1920, 1080)
 
     def default_pos(self) -> QPoint:
-        return compute_default_companion_pos(self._screen_geom(), size=self.width())
+        return compute_default_companion_pos(self._screen_geom(), size=COMPANION_SIZE)
+
+    @property
+    def is_whiplash_active(self) -> bool:
+        return self._whiplash_active
+
+    def configure_whiplash(
+        self,
+        root_dir: Path | None = None,
+        whip_length_px: int = 255,
+        gravity_scale: float = 1.15,
+        sfx_enabled: bool = True,
+    ) -> None:
+        """Apply Whiplash physics and SFX settings."""
+        self._whiplash_physics.whip_length_px = max(160.0, min(380.0, float(whip_length_px)))
+        self._whiplash_physics.gravity_scale = max(0.4, min(2.5, float(gravity_scale)))
+        if root_dir is not None and Path(root_dir) != self._whiplash_root_dir:
+            self._whiplash_root_dir = Path(root_dir)
+            self._whiplash_sfx.close()
+            self._whiplash_sfx = WhipSfxPlayer(
+                self._whiplash_root_dir / "assets" / "sfx" / "whip_crack.mp3",
+                enabled=bool(sfx_enabled),
+            )
+            if self._whiplash_active:
+                self._whiplash_sfx.start()
+        else:
+            self._whiplash_sfx.enabled = bool(sfx_enabled)
+
+    def set_whiplash_active(self, active: bool) -> bool:
+        """Toggle Whiplash Mode ON/OFF; locks all other companion interactions while active."""
+        target = bool(active)
+        if target == self._whiplash_active:
+            return self._whiplash_active
+
+        geom = self._screen_geom()
+        if target:
+            self._pressing = False
+            self._dragging = False
+            self._vel_x = 0.0
+            self._vel_y = 0.0
+            self._idle_play_act = ""
+            self._returning_from_idle_play = False
+            self._sleep_on_home = False
+            self._idle_chatter_bubble_active = False
+            self._zone_react_state = None
+            for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
+                b.dismiss()
+            if self._prompt_bubble is not None:
+                self._prompt_bubble.dismiss()
+            if self._chat_window is not None and self._chat_window.isVisible():
+                self._chat_window.hide()
+
+            center_x = self._pos_x + COMPANION_SIZE / 2.0
+            center_y = self._pos_y + COMPANION_SIZE / 2.0
+            local_x = max(64.0, min(float(geom.width() - 64), center_x - float(geom.left())))
+            local_y = max(64.0, min(float(geom.height() - 120), center_y - float(geom.top())))
+
+            self._whiplash_active = True
+            self._set_motion("idle")
+            self._set_state(self._resting_state())
+            self.setFixedSize(geom.size())
+            self.move(geom.topLeft())
+            self._whiplash_physics.reset_at(local_x, local_y)
+            self._whiplash_sfx.start()
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            self.show()
+            self.raise_()
+            self.update()
+            return True
+
+        global_hx = geom.left() + self._whiplash_physics.handle_x - COMPANION_SIZE / 2.0
+        global_hy = geom.top() + self._whiplash_physics.handle_y - COMPANION_SIZE / 2.0
+        restored = self._clamp_to_screen(QPoint(round(global_hx), round(global_hy)), geom)
+
+        self._whiplash_active = False
+        self._whiplash_physics.end_drag()
+        self.setFixedSize(COMPANION_SIZE, COMPANION_SIZE)
+        self._pos_x = float(restored.x())
+        self._pos_y = float(restored.y())
+        self.move(restored)
+        self._set_motion("idle")
+        self._set_state(self._resting_state())
+        self.reset_idle_play_timer()
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.reposition_anchored_windows()
+        self.show()
+        self.raise_()
+        self.update()
+        return False
 
     def spawn_at_default(self, show_now: bool = True) -> None:
         pos = self.default_pos()
@@ -712,6 +812,8 @@ class DesktopCompanionWidget(QWidget):
 
     def interrupt_for_shortcut(self) -> None:
         """Cancel any off-screen/return animation and snap cleanly to default position."""
+        if self._whiplash_active:
+            return
         self.reset_idle_play_timer()
         if self._emotion_tier == 1:
             self._reset_emotion()
@@ -747,6 +849,8 @@ class DesktopCompanionWidget(QWidget):
 
     def set_thinking(self, thinking: bool, label: str = "...") -> None:
         """Enter or leave thinking state with the compact '...' bubble."""
+        if self._whiplash_active:
+            return
         if thinking:
             self.interrupt_for_shortcut()
             self._output_bubble.dismiss()
@@ -773,6 +877,8 @@ class DesktopCompanionWidget(QWidget):
         duration_ms: int | None = None,
     ) -> None:
         """Stop thinking, enter speaking briefly, and display the anchored output bubble."""
+        if self._whiplash_active:
+            return
         self.interrupt_for_shortcut()
         self._thinking_bubble.dismiss()
         self._micro_bubble.dismiss()
@@ -800,6 +906,11 @@ class DesktopCompanionWidget(QWidget):
 
     def open_prompt_bubble(self, mode: OperatingMode, on_submit: Callable[[str], None]) -> CompanionPromptBubble:
         """Open the anchored Quick Prompt input bubble next to the companion."""
+        if self._whiplash_active:
+            if self._prompt_bubble is None:
+                self._prompt_bubble = CompanionPromptBubble(mode=mode, on_submit=on_submit)
+                self._prompt_bubble.closed.connect(self._on_bubble_closed)
+            return self._prompt_bubble
         self.interrupt_for_shortcut()
         self._output_bubble.dismiss()
         self._micro_bubble.dismiss()
@@ -847,6 +958,7 @@ class DesktopCompanionWidget(QWidget):
     def shutdown(self) -> None:
         """Stop timers and hide companion plus all anchored bubbles on the GUI thread."""
         self._tick_timer.stop()
+        self._whiplash_sfx.close()
         for b in (self._micro_bubble, self._thinking_bubble, self._output_bubble):
             b.dismiss()
             b.hide()
@@ -915,6 +1027,17 @@ class DesktopCompanionWidget(QWidget):
             self._set_motion("idle")
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._whiplash_active:
+            if event.button() == Qt.MouseButton.LeftButton:
+                pos = event.position()
+                if self._whiplash_physics.hit_test_handle(pos.x(), pos.y()):
+                    self._whiplash_physics.begin_drag(pos.x(), pos.y())
+                    self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+            event.accept()
+            return
+
         if event.button() == Qt.MouseButton.LeftButton:
             if self._emotion_tier == 3:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -954,6 +1077,19 @@ class DesktopCompanionWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._whiplash_active:
+            pos = event.position()
+            if self._whiplash_physics.dragging and (event.buttons() & Qt.MouseButton.LeftButton):
+                hx = max(42.0, min(float(self.width() - 42), float(pos.x())))
+                hy = max(42.0, min(float(self.height() - 42), float(pos.y())))
+                self._whiplash_physics.move_handle(hx, hy)
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            else:
+                over_handle = self._whiplash_physics.hit_test_handle(pos.x(), pos.y())
+                self.setCursor(Qt.CursorShape.OpenHandCursor if over_handle else Qt.CursorShape.ArrowCursor)
+            event.accept()
+            return
+
         if not self._pressing or not (event.buttons() & Qt.MouseButton.LeftButton):
             if self._emotion_tier == 3:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -1009,6 +1145,15 @@ class DesktopCompanionWidget(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._whiplash_active:
+            if event.button() == Qt.MouseButton.LeftButton and self._whiplash_physics.dragging:
+                self._whiplash_physics.end_drag()
+                pos = event.position()
+                over_handle = self._whiplash_physics.hit_test_handle(pos.x(), pos.y())
+                self.setCursor(Qt.CursorShape.OpenHandCursor if over_handle else Qt.CursorShape.ArrowCursor)
+            event.accept()
+            return
+
         if event.button() != Qt.MouseButton.LeftButton or not self._pressing:
             super().mouseReleaseEvent(event)
             return
@@ -1097,6 +1242,13 @@ class DesktopCompanionWidget(QWidget):
         now = time.monotonic()
         dt = min(0.05, max(0.004, now - self._last_tick_at))
         self._last_tick_at = now
+
+        if self._whiplash_active:
+            if self._whiplash_physics.step(dt, float(self.width()), float(self.height()), now=now):
+                self._whiplash_sfx.play()
+            self.update()
+            return
+
         geom = self._screen_geom()
         dpos = self.default_pos()
 
@@ -1689,6 +1841,11 @@ class DesktopCompanionWidget(QWidget):
             self._set_motion("meteor_fall")
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        if self._whiplash_active:
+            painter = QPainter(self)
+            self._whiplash_renderer.render(painter, self._whiplash_physics)
+            return
+
         now = time.monotonic()
         display_state = self._state
         elapsed = now - self._state_started_at

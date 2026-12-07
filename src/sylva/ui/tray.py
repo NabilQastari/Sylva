@@ -43,6 +43,8 @@ class TrayController:
         on_analyze: Callable[[], None],
         on_quick_prompt: Callable[[], None],
         on_quick_chat: Callable[[], None] | None = None,
+        on_toggle_whiplash: Callable[[], None] = lambda: None,
+        is_whiplash_active: Callable[[], bool] = lambda: False,
         on_settings: Callable[[], None] = lambda: None,
         on_set_mode: Callable[[OperatingMode], None] = lambda _m: None,
         on_reset_memory: Callable[[], None] = lambda: None,
@@ -56,6 +58,8 @@ class TrayController:
         self._on_analyze = on_analyze
         self._on_quick_prompt = on_quick_prompt
         self._on_quick_chat = on_quick_chat
+        self._on_toggle_whiplash = on_toggle_whiplash
+        self._is_whiplash_active = is_whiplash_active
         self._on_settings = on_settings
         self._on_set_mode = on_set_mode
         self._on_reset_memory = on_reset_memory
@@ -102,6 +106,11 @@ class TrayController:
             )
         items.extend(
             [
+                pystray.MenuItem(
+                    "Whiplash Mode",
+                    lambda icon, item: self._on_toggle_whiplash(),
+                    checked=lambda item: self._is_whiplash_active(),
+                ),
                 pystray.MenuItem("Settings...", lambda icon, item: self._on_settings()),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Mode: Read-Only", lambda icon, item: None, enabled=False),

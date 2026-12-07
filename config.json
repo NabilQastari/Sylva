@@ -17,7 +17,8 @@
     "quick_prompt": "Ctrl+Alt+P",
     "quick_chat": "Ctrl+Alt+D",
     "emergency_stop": "Ctrl+Alt+X",
-    "open_settings": "Ctrl+Alt+S"
+    "open_settings": "Ctrl+Alt+S",
+    "toggle_whiplash": "Ctrl+Alt+W"
   },
   "capture": {
     "max_image_width": 1280,
@@ -48,5 +49,11 @@
     "include_screen_by_default": false,
     "stream_responses": true,
     "max_history_turns": 30
+  },
+  "whiplash_skill": {
+    "enabled": true,
+    "whip_length_px": 255,
+    "gravity_scale": 1.15,
+    "sfx_enabled": true
   }
 }

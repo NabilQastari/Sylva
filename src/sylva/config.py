@@ -64,6 +64,7 @@ class HotkeyConfig(BaseModel):
     quick_chat: str = "Ctrl+Alt+D"
     emergency_stop: str = "Ctrl+Alt+X"
     open_settings: str = "Ctrl+Alt+S"
+    toggle_whiplash: str = "Ctrl+Alt+W"
 
 
 class CaptureConfig(BaseModel):
@@ -118,6 +119,15 @@ class StudyHelperConfig(BaseModel):
     enabled: bool = False
 
 
+class WhiplashSkillConfig(BaseModel):
+    """Configuration for interactive Desktop Companion Whiplash skill."""
+
+    enabled: bool = True
+    whip_length_px: int = Field(default=255, ge=160, le=380)
+    gravity_scale: float = Field(default=1.15, ge=0.4, le=2.5)
+    sfx_enabled: bool = True
+
+
 class NotificationConfig(BaseModel):
     """Windows Toast and clipboard configuration."""
 
@@ -154,6 +164,7 @@ class AppConfig(BaseModel):
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     study_helper: StudyHelperConfig = Field(default_factory=StudyHelperConfig)
+    whiplash_skill: WhiplashSkillConfig = Field(default_factory=WhiplashSkillConfig)
     quick_chat: QuickChatConfig = Field(default_factory=QuickChatConfig)
     companion: CompanionConfig = Field(default_factory=CompanionConfig)
 

@@ -404,6 +404,51 @@ class SettingsWindow(QWidget):
             self.toggle_study_helper,
         ))
         g_skills.addWidget(self.study_accordion)
+
+        # Sub-section accordion: Whiplash Mode (Desktop Companion interactive skill, publishable)
+        self.whiplash_accordion = BorderlessAccordion(
+            title="Whiplash Mode",
+            status_text="Aktif" if config.whiplash_skill.enabled else "Nonaktif",
+            expanded=False,
+            parent=body,
+        )
+        whip_sub = self.whiplash_accordion.content_layout
+        self.toggle_whiplash_enabled = BorderlessToggle(config.whiplash_skill.enabled)
+        self.hk_toggle_whiplash = make_borderless_line_edit(config.hotkeys.toggle_whiplash, mono=True)
+        self.toggle_whiplash_sfx = BorderlessToggle(config.whiplash_skill.sfx_enabled)
+        self.spin_whiplash_length = make_borderless_spin(config.whiplash_skill.whip_length_px, 160, 380)
+        self.spin_whiplash_gravity = make_borderless_spin(round(config.whiplash_skill.gravity_scale * 100), 40, 250)
+
+        self.toggle_whiplash_enabled.toggled.connect(
+            lambda checked: self.whiplash_accordion.setStatusText("Aktif" if checked else "Nonaktif")
+        )
+
+        whip_sub.addLayout(self._row(
+            "Aktifkan Whiplash Mode",
+            "Ubah Desktop Companion menjadi cambuk fisik interaktif lewat shortcut/tray",
+            self.toggle_whiplash_enabled,
+        ))
+        whip_sub.addLayout(self._row(
+            "Shortcut Whiplash Mode",
+            "Tekan untuk mengaktifkan atau keluar dari Whiplash Mode",
+            self._wrap_well(self.hk_toggle_whiplash, 180),
+        ))
+        whip_sub.addLayout(self._row(
+            "Efek Suara Cambuk (SFX)",
+            "Putar suara pecutan saat ayunan kuat mengenai ujung paling kiri",
+            self.toggle_whiplash_sfx,
+        ))
+        whip_sub.addLayout(self._row(
+            "Panjang Tali Cambuk (px)",
+            "Rentang panjang tali cambuk di layar (160 - 380 px)",
+            self._wrap_well(self.spin_whiplash_length, 84),
+        ))
+        whip_sub.addLayout(self._row(
+            "Gravitasi Fisika (%)",
+            "Kekuatan tarikan gravitasi cambuk (40 - 250%)",
+            self._wrap_well(self.spin_whiplash_gravity, 84),
+        ))
+        g_skills.addWidget(self.whiplash_accordion)
         body_layout.addLayout(g_skills)
 
         # --- Group 5: Sistem & Shortcut ---
@@ -708,6 +753,7 @@ class SettingsWindow(QWidget):
             "Quick chat": self.hk_quick_chat.text().strip(),
             "Emergency stop": self.hk_emergency_stop.text().strip(),
             "Buka settings": self.hk_open_settings.text().strip(),
+            "Whiplash Mode": self.hk_toggle_whiplash.text().strip(),
         }
         for label, value in bindings.items():
             try:
@@ -729,6 +775,10 @@ class SettingsWindow(QWidget):
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
         updated.concise_direct_answer = self.toggle_concise_answer.isChecked()
         updated.study_helper.enabled = self.toggle_study_helper.isChecked()
+        updated.whiplash_skill.enabled = self.toggle_whiplash_enabled.isChecked()
+        updated.whiplash_skill.sfx_enabled = self.toggle_whiplash_sfx.isChecked()
+        updated.whiplash_skill.whip_length_px = int(self.spin_whiplash_length.value())
+        updated.whiplash_skill.gravity_scale = round(float(self.spin_whiplash_gravity.value()) / 100.0, 2)
         updated.model = str(self.combo_model.currentData() or self.combo_model.currentText())
         updated.default_mode = OperatingMode(str(self.combo_mode.currentData()))
         updated.capture.max_image_width = int(self.combo_width.currentData())
@@ -744,6 +794,7 @@ class SettingsWindow(QWidget):
         updated.hotkeys.quick_chat = bindings["Quick chat"]
         updated.hotkeys.emergency_stop = bindings["Emergency stop"]
         updated.hotkeys.open_settings = bindings["Buka settings"]
+        updated.hotkeys.toggle_whiplash = bindings["Whiplash Mode"]
 
         autostart_val = self.toggle_autostart.isChecked()
         self.close()

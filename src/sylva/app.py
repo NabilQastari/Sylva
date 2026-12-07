@@ -250,6 +250,7 @@ class SylvaApp:
         self._companion: DesktopCompanionWidget | None = None
         self._shutdown_lock = threading.Lock()
         self._qt_shutdown_bridge = None
+        self._whiplash_active = False
         self._running = False
 
     def get_pending_full_answer(self, request_id: str) -> str:
@@ -267,21 +268,33 @@ class SylvaApp:
                 from sylva.ui.companion_widget import DesktopCompanionWidget
 
                 self._companion = DesktopCompanionWidget()
+            self._companion.configure_whiplash(
+                root_dir=self.config.root_dir,
+                whip_length_px=self.config.whiplash_skill.whip_length_px,
+                gravity_scale=self.config.whiplash_skill.gravity_scale,
+                sfx_enabled=self.config.whiplash_skill.sfx_enabled,
+            )
             self._companion.configure_idle_play(
                 enabled=self.config.companion.idle_play_enabled,
                 min_seconds=float(self.config.companion.idle_play_min_seconds),
                 max_seconds=float(self.config.companion.idle_play_max_seconds),
                 sleep_enabled=self.config.companion.sleep_enabled,
                 sleep_after_seconds=float(self.config.companion.sleep_after_seconds),
+                suppressed_fn=lambda: self._whiplash_active,
             )
-            self._companion.spawn_at_default(show_now=True)
+            if not self.config.whiplash_skill.enabled:
+                self._whiplash_active = False
+            self._companion.set_whiplash_active(self._whiplash_active)
+            if not self._whiplash_active:
+                self._companion.spawn_at_default(show_now=True)
             if self._chat_window is not None:
                 self._chat_window.set_companion_theme(True)
                 self._companion.attach_quick_chat(self._chat_window)
-                if self._chat_window.isVisible():
+                if self._chat_window.isVisible() and not self._whiplash_active:
                     self._chat_window.anchor_to_rect(self._companion.visual_anchor_rect())
             return self._companion
 
+        self._whiplash_active = False
         if self._companion is not None:
             self._companion.shutdown()
             self._companion = None
@@ -334,14 +347,42 @@ class SylvaApp:
 
     def trigger_emergency_stop(self) -> None:
         self.safety.trigger_abort()
+        if self._whiplash_active:
+            self._whiplash_active = False
+            if self._companion is not None:
+                self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(False))
+            if self._tray:
+                self._tray.refresh_mode(self.get_mode())
         logger.warning("Emergency stop triggered by user")
         self.notifier.notify_info(
             title=f"{self.config.app_display_name}: Emergency Stop",
             message="Eksekusi aksi dihentikan segera.",
         )
 
+    def toggle_whiplash_mode(self) -> None:
+        """Toggle Desktop Companion Whiplash Mode ON/OFF from global hotkey or tray."""
+        if not self.config.whiplash_skill.enabled:
+            self.notifier.notify_info(
+                title=f"{self.config.app_display_name}: Whiplash Nonaktif",
+                message="Aktifkan dulu Whiplash Mode di Settings -> Skills Mode.",
+            )
+            return
+        if self.config.visual_mode != VisualMode.DESKTOP_COMPANION or self._companion is None:
+            self.notifier.notify_info(
+                title=f"{self.config.app_display_name}: Whiplash Mode",
+                message="Whiplash Mode hanya tersedia saat Visual Mode = Desktop Companion.",
+            )
+            return
+        self._whiplash_active = not self._whiplash_active
+        target = self._whiplash_active
+        self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(target))
+        if self._tray:
+            self._tray.refresh_mode(self.get_mode())
+
     def trigger_analyze(self, user_prompt: str = "") -> None:
         """Schedule screen analysis in the background event loop."""
+        if self._whiplash_active and self.config.visual_mode == VisualMode.DESKTOP_COMPANION:
+            return
         if self._async_loop is None:
             return
         if self.config.visual_mode == VisualMode.DESKTOP_COMPANION and self._companion is not None:
@@ -350,6 +391,8 @@ class SylvaApp:
 
     def open_quick_prompt(self) -> None:
         """Dispatch Quick Prompt input (anchored bubble in Companion mode, bar in Quiet Tray)."""
+        if self._whiplash_active and self.config.visual_mode == VisualMode.DESKTOP_COMPANION:
+            return
         active_mode = self.get_mode()
         if self.config.visual_mode == VisualMode.DESKTOP_COMPANION and self._companion is not None:
             def _submit_companion_prompt(text: str) -> None:
@@ -387,6 +430,8 @@ class SylvaApp:
 
     def toggle_quick_chat(self) -> None:
         """Toggle floating Quick Chat window on/off from global hotkey or tray."""
+        if self._whiplash_active and self.config.visual_mode == VisualMode.DESKTOP_COMPANION:
+            return
         if not self.config.quick_chat.enabled:
             self.notifier.notify_info(
                 title=f"{self.config.app_display_name}: Quick Chat Nonaktif",
@@ -514,6 +559,19 @@ class SylvaApp:
         self.safety.max_actions_per_trigger = max(1, updated_cfg.safety.max_actions_per_trigger)
         self.safety.require_confirm_high_risk = updated_cfg.safety.require_confirm_high_risk
 
+        if not updated_cfg.whiplash_skill.enabled or updated_cfg.visual_mode != VisualMode.DESKTOP_COMPANION:
+            self._whiplash_active = False
+        if self._companion is not None:
+            self._enqueue_ui(
+                lambda: self._companion
+                and self._companion.configure_whiplash(
+                    root_dir=updated_cfg.root_dir,
+                    whip_length_px=updated_cfg.whiplash_skill.whip_length_px,
+                    gravity_scale=updated_cfg.whiplash_skill.gravity_scale,
+                    sfx_enabled=updated_cfg.whiplash_skill.sfx_enabled,
+                )
+            )
+
         self.chat_store.set_max_turns(updated_cfg.quick_chat.max_history_turns)
         if self._chat_window is not None:
             model_now = updated_cfg.model
@@ -559,6 +617,7 @@ class SylvaApp:
             (self.config.hotkeys.quick_chat, self.toggle_quick_chat),
             (self.config.hotkeys.emergency_stop, self.trigger_emergency_stop),
             (self.config.hotkeys.open_settings, self.open_settings),
+            (self.config.hotkeys.toggle_whiplash, self.toggle_whiplash_mode),
         ]
 
     def reset_memory(self) -> None:
@@ -844,6 +903,8 @@ class SylvaApp:
             on_analyze=lambda: self.trigger_analyze(""),
             on_quick_prompt=self.open_quick_prompt,
             on_quick_chat=self.toggle_quick_chat,
+            on_toggle_whiplash=self.toggle_whiplash_mode,
+            is_whiplash_active=lambda: self._whiplash_active,
             on_settings=self.open_settings,
             on_set_mode=lambda m: self.set_mode(m, notify=True),
             on_reset_memory=self.reset_memory,
