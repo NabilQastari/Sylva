@@ -11,7 +11,10 @@ VALUE_NAME = "SYLVA"
 
 
 def get_autostart_command(root_dir: Path) -> str:
-    """Build silent pythonw.exe launch command for the project venv."""
+    """Build silent launch command, preferring SYLVA.exe when present."""
+    launcher_exe = root_dir / "SYLVA.exe"
+    if launcher_exe.exists():
+        return f'"{launcher_exe}"'
     pythonw = root_dir / ".venv" / "Scripts" / "pythonw.exe"
     if not pythonw.exists():
         pythonw = Path(sys.executable)

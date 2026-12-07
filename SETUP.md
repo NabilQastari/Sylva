@@ -61,7 +61,10 @@ Pastikan seluruh test lulus (`exit code 0`).
   .\.venv\Scripts\python.exe -m sylva
   ```
 - **Di background tanpa jendela console:**
-  Jalankan `run_sylva.vbs` (double-click atau `wscript.exe run_sylva.vbs`).
+  Jalankan `SYLVA.exe` (double-click; launcher ringan pengganti VBS yang menjalankan `.venv\Scripts\pythonw.exe -m sylva`). Jika ingin build ulang `SYLVA.exe` dan icon `.ico`:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tools\build_exe.ps1
+  ```
 - **Autostart saat login Windows:**
   Klik kanan ikon **SYLVA** di System Tray -> centang **Autostart on Windows Login** (atau aktifkan lewat Settings `Ctrl+Alt+S`).
 

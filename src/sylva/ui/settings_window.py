@@ -26,6 +26,7 @@ from sylva.brain.agy_adapter import (
 )
 from sylva.config import AppConfig, OperatingMode, VisualMode
 from sylva.system.hotkeys import parse_hotkey
+from sylva.ui.app_icon import load_app_icon
 from sylva.ui.companion_bubbles import (
     BUBBLE_BG_BOTTOM,
     BUBBLE_BG_TOP,
@@ -188,6 +189,8 @@ class SettingsWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setWindowTitle(f"{config.app_display_name}: Settings")
+        self.setWindowIcon(load_app_icon(config.root_dir))
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
@@ -1034,6 +1037,8 @@ class SettingsWindow(QWidget):
         self._closing = True
         self._quota_timer.stop()
         self._quota_pending = None
+        if self in _ACTIVE_SETTINGS:
+            _ACTIVE_SETTINGS.remove(self)
         super().closeEvent(event)
 
     def showEvent(self, event) -> None:  # noqa: N802

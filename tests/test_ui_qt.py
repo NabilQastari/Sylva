@@ -262,3 +262,37 @@ def test_settings_window_quota_disabled_skips_fetch_and_saves(
     qt_app.processEvents()
     assert len(saved) == 1
     assert saved[0].show_account_quota is False
+
+
+def test_app_icon_exe_launcher_and_autostart(qt_app: QApplication, tmp_path: Path) -> None:
+    from sylva.system.autostart import get_autostart_command
+    from sylva.ui.app_icon import load_app_icon
+
+    repo_root = Path(__file__).resolve().parents[1]
+    assert (repo_root / "assets" / "icon" / "sylva.ico").exists()
+    assert (repo_root / "assets" / "icon" / "sylva_256.png").exists()
+    assert (repo_root / "SYLVA.exe").exists()
+    assert not (repo_root / "run_sylva.vbs").exists()
+
+    icon = load_app_icon(repo_root)
+    assert not icon.isNull()
+    fallback_icon = load_app_icon(tmp_path)
+    assert not fallback_icon.isNull()
+
+    cfg = load_config(root_dir=tmp_path)
+    settings = show_settings_window(
+        config=cfg,
+        current_mode=OperatingMode.READ_ONLY,
+        autostart_enabled=False,
+        on_save=lambda *_args: None,
+        auto_load_quota=False,
+    )
+    assert not settings.windowIcon().isNull()
+    settings.close()
+    qt_app.processEvents()
+
+    fake_exe = tmp_path / "SYLVA.exe"
+    fake_exe.write_bytes(b"MZ")
+    assert get_autostart_command(tmp_path) == f'"{fake_exe}"'
+    fake_exe.unlink()
+    assert "-m sylva" in get_autostart_command(tmp_path)

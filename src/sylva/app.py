@@ -33,6 +33,7 @@ from sylva.system.autostart import is_autostart_enabled, set_autostart_enabled
 from sylva.system.executor import ActionExecutor
 from sylva.system.hotkeys import GlobalHotkeyManager
 from sylva.system.safety import SafetyDecision, SafetyGuard
+from sylva.ui.app_icon import apply_windows_app_id, load_app_icon
 from sylva.ui.detail_popup import show_detail_popup
 from sylva.ui.quick_chat import QuickChatWindow
 from sylva.ui.quick_prompt import show_quick_prompt_bar
@@ -879,10 +880,12 @@ class SylvaApp:
         from PySide6.QtWidgets import QApplication
 
         enable_dpi_awareness()
+        apply_windows_app_id(self.config.notifications.aumid)
         self._running = True
         self._start_async_worker()
 
         self._qt_app = QApplication.instance() or QApplication(sys.argv)
+        self._qt_app.setWindowIcon(load_app_icon(self.config.root_dir))
         self._qt_app.setQuitOnLastWindowClosed(False)
 
         class _ShutdownBridge(QObject):

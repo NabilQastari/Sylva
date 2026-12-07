@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from sylva.brain.chat_store import ChatMessage
 from sylva.config import OperatingMode
+from sylva.ui.app_icon import load_app_icon
 from sylva.ui.companion_bubbles import (
     BUBBLE_BG_BOTTOM,
     BUBBLE_BG_TOP,
@@ -294,6 +295,8 @@ class QuickChatWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowTitle("SYLVA: Quick Chat")
+        self.setWindowIcon(load_app_icon())
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)

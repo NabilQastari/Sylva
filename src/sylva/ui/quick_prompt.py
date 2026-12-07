@@ -9,6 +9,7 @@ from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from sylva.config import OperatingMode
+from sylva.ui.app_icon import load_app_icon
 from sylva.ui.theme import (
     SHADOW_MARGIN,
     TEXT_MUTED,
@@ -42,6 +43,8 @@ class QuickPromptWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setWindowTitle("SYLVA: Quick Prompt")
+        self.setWindowIcon(load_app_icon())
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
