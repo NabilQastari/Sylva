@@ -395,6 +395,8 @@ class SylvaApp:
             self._whiplash_active = False
             self._whiplash_variant = "manual"
             self._enqueue_ui(lambda: self._companion and self._companion.set_whiplash_active(False))
+        elif self._companion and self._companion.is_peak_emotion:
+            return
         else:
             self._whiplash_active = True
             self._whiplash_variant = "manual"
@@ -432,6 +434,8 @@ class SylvaApp:
             return
         if self._whiplash_active and self._whiplash_variant == "auto_jump":
             self.stop_whiplash_auto_mode()
+            return
+        if self._companion and self._companion.is_peak_emotion:
             return
         self._whiplash_active = True
         self._whiplash_variant = "auto_jump"

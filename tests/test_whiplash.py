@@ -338,3 +338,43 @@ def test_global_input_stop_watcher_and_app_auto_whip(qt_app: QApplication, tmp_p
     assert app._companion.width() == COMPANION_SIZE
 
     app._companion.shutdown()
+
+
+def test_whiplash_disabled_during_peak_rage_and_sad(qt_app: QApplication, tmp_path: Path) -> None:
+    cfg = load_config(root_dir=tmp_path)
+    cfg.visual_mode = VisualMode.DESKTOP_COMPANION
+    app = SylvaApp(config=cfg, brain=MagicMock(), notifier=MagicMock())
+    app.sync_visual_mode_ui()
+    companion = app._companion
+    assert companion is not None
+
+    # Peak Rage (tier 3) blocks both manual and auto-jump Whiplash
+    companion._apply_disturbance(33, preferred_track="anger")
+    assert companion.is_peak_emotion is True
+    assert companion.set_whiplash_active(True, variant="manual") is False
+    assert companion.set_whiplash_active(True, variant="auto_jump") is False
+    app.toggle_whiplash_mode()
+    assert app._whiplash_active is False
+    app.toggle_whiplash_auto_mode()
+    assert app._whiplash_active is False
+    assert companion.is_whiplash_active is False
+
+    # Peak Sad (tier 3) also blocks both variants
+    companion._reset_emotion()
+    companion._apply_disturbance(33, preferred_track="sad")
+    assert companion.is_peak_emotion is True
+    assert companion.set_whiplash_active(True, variant="manual") is False
+    app.toggle_whiplash_mode()
+    app.toggle_whiplash_auto_mode()
+    assert app._whiplash_active is False
+    assert companion.is_whiplash_active is False
+
+    # Once emotion cools below tier 3, Whiplash works normally again
+    companion._reset_emotion()
+    assert companion.is_peak_emotion is False
+    app.toggle_whiplash_mode()
+    assert app._whiplash_active is True
+    app._drain_ui_queue()
+    assert companion.is_whiplash_active is True
+
+    companion.shutdown()

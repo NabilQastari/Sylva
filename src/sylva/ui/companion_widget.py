@@ -328,6 +328,10 @@ class DesktopCompanionWidget(QWidget):
     def whiplash_variant(self) -> str:
         return self._whiplash_variant
 
+    @property
+    def is_peak_emotion(self) -> bool:
+        return self._emotion_tier == 3
+
     def configure_whiplash(
         self,
         root_dir: Path | None = None,
@@ -368,6 +372,8 @@ class DesktopCompanionWidget(QWidget):
 
         geom = self._screen_geom()
         if target:
+            if self.is_peak_emotion:
+                return False
             self._pressing = False
             self._dragging = False
             self._vel_x = 0.0
