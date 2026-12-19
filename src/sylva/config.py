@@ -66,6 +66,8 @@ class HotkeyConfig(BaseModel):
     open_settings: str = "Ctrl+Alt+S"
     toggle_whiplash: str = "Ctrl+Alt+W"
     toggle_whiplash_auto: str = "Ctrl+Shift+Alt+W"
+    move_anchor_left: str = "Ctrl+Alt+Left"
+    move_anchor_right: str = "Ctrl+Alt+Right"
 
 
 class CaptureConfig(BaseModel):
@@ -104,9 +106,13 @@ class QuickChatConfig(BaseModel):
     max_history_turns: int = Field(default=30, ge=4, le=100)
 
 
-class CompanionConfig(BaseModel):
-    """Behavior settings for Desktop Companion idle initiative."""
+CompanionAnchor = Literal["bottom_right", "bottom_left"]
 
+
+class CompanionConfig(BaseModel):
+    """Behavior settings for Desktop Companion idle initiative and default anchor."""
+
+    default_anchor: CompanionAnchor = "bottom_right"
     idle_play_enabled: bool = True
     idle_play_min_seconds: int = Field(default=120, ge=15, le=3600)
     idle_play_max_seconds: int = Field(default=210, ge=15, le=3600)

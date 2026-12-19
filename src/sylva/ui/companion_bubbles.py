@@ -63,9 +63,11 @@ def compute_anchored_layout(
     card_h = max(32, bubble_size.height() - shadow_margin * 2)
     margin = 8
 
-    # Center narrow bubbles (like tap_react / thinking) over companion; right-align wider bubbles
+    # Center narrow bubbles over companion; align wide bubbles inward from nearest screen side
     if card_w <= 280:
         card_x = anchor_rect.center().x() - card_w // 2
+    elif anchor_rect.center().x() < screen_geom.center().x():
+        card_x = anchor_rect.left()
     else:
         card_x = anchor_rect.right() - card_w + 1
     card_y = anchor_rect.top() - gap - card_h

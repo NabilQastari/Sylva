@@ -13,7 +13,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QMouseEvent, QPainter
 from PySide6.QtWidgets import QWidget
 
-from sylva.config import DEFAULT_ROOT_DIR, OperatingMode
+from sylva.config import DEFAULT_ROOT_DIR, CompanionAnchor, OperatingMode
 from sylva.ui.whiplash import AutoWhipController, WhiplashPhysics, WhiplashRenderer, WhipSfxPlayer
 from sylva.ui.companion_bubbles import (
     CompanionMicroBubble,
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 COMPANION_SIZE = 96
 DEFAULT_MARGIN_PX = 24
+ANCHOR_WALK_SPEED = 220.0
 TAP_DISTANCE_PX = 6
 THROW_SPEED_THRESHOLD = 850.0
 EDGE_THROW_SPEED_THRESHOLD = 480.0
@@ -94,13 +95,26 @@ def classify_companion_zone(pos: QPoint) -> str:
     return "bottom"
 
 
+def normalize_companion_anchor(anchor: str | None) -> CompanionAnchor:
+    """Normalize arbitrary anchor string to 'bottom_left' or 'bottom_right'."""
+    val = (anchor or "").strip().lower()
+    if val in ("bottom_left", "left"):
+        return "bottom_left"
+    return "bottom_right"
+
+
 def compute_default_companion_pos(
     screen_geom: QRect,
     size: int = COMPANION_SIZE,
     margin: int = DEFAULT_MARGIN_PX,
+    anchor: CompanionAnchor = "bottom_right",
 ) -> QPoint:
-    """Return the bottom-right default anchor coordinate inside screen_geom."""
-    x = screen_geom.right() - size - margin + 1
+    """Return the bottom-right or bottom-left default anchor coordinate inside screen_geom."""
+    norm = normalize_companion_anchor(anchor)
+    if norm == "bottom_left":
+        x = screen_geom.left() + margin
+    else:
+        x = screen_geom.right() - size - margin + 1
     y = screen_geom.bottom() - size - margin + 1
     return QPoint(max(screen_geom.left() + 8, x), max(screen_geom.top() + 8, y))
 
@@ -213,6 +227,7 @@ class DesktopCompanionWidget(QWidget):
         self._last_tick_at = self._state_started_at
 
         self._facing = 1
+        self._default_anchor: CompanionAnchor = "bottom_right"
         self._peek_edge = "left"
         self._landing_squash = 0.0
         self._linger_elapsed = 0.0
@@ -317,8 +332,83 @@ class DesktopCompanionWidget(QWidget):
             return screen.availableGeometry()
         return QRect(0, 0, 1920, 1080)
 
+    @property
+    def default_anchor(self) -> CompanionAnchor:
+        return self._default_anchor
+
     def default_pos(self) -> QPoint:
-        return compute_default_companion_pos(self._screen_geom(), size=COMPANION_SIZE)
+        return compute_default_companion_pos(
+            self._screen_geom(),
+            size=COMPANION_SIZE,
+            anchor=self._default_anchor,
+        )
+
+    def can_change_default_anchor(self) -> bool:
+        """Return True when companion may change default anchor (sleeping/idle_play allowed; walking/busy locked)."""
+        if self._whiplash_active or self._emotion_tier == 3:
+            return False
+        if self._motion_mode == "sleeping":
+            return True
+        if self._motion_mode.startswith("idle_"):
+            return True
+        if self._motion_mode in ("idle", "tap_pause"):
+            return (self.pos() - self.default_pos()).manhattanLength() <= 8
+        return False
+
+    def set_default_anchor_immediate(self, anchor: str) -> None:
+        """Set default anchor without animating (used on initial startup)."""
+        self._default_anchor = normalize_companion_anchor(anchor)
+
+    def _cancel_idle_play_for_anchor_move(self, geom: QRect, old_dpos: QPoint) -> None:
+        if self._idle_chatter_bubble_active:
+            self._idle_chatter_bubble_active = False
+            self._micro_bubble.dismiss()
+        if self._motion_mode in ("idle_peek_in", "idle_peek_hold"):
+            if self._peek_edge == "left":
+                self._pos_x = float(geom.left() + 8)
+            else:
+                self._pos_x = float(geom.right() - self.width() - 8 + 1)
+            self._pos_y = float(old_dpos.y())
+            self.move(round(self._pos_x), round(self._pos_y))
+        elif self._motion_mode == "idle_hop_air":
+            self._pos_y = float(self._idle_play_ground_y or old_dpos.y())
+            self._vel_y = 0.0
+            self.move(round(self._pos_x), round(self._pos_y))
+        self._idle_play_act = ""
+        self._returning_from_idle_play = False
+        self._sleep_on_home = False
+        self._landing_squash = 0.0
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+
+    def request_default_anchor(self, anchor: str) -> bool:
+        """Walk across the screen to a new default anchor; refuses to interrupt active return/motion."""
+        target_anchor = normalize_companion_anchor(anchor)
+        if target_anchor == self._default_anchor:
+            return False
+        if not self.can_change_default_anchor():
+            return False
+
+        geom = self._screen_geom()
+        old_dpos = self.default_pos()
+        if self._motion_mode == "sleeping":
+            self._wake_from_sleep()
+        elif self._motion_mode.startswith("idle_"):
+            self._cancel_idle_play_for_anchor_move(geom, old_dpos)
+
+        self._pos_x = float(self.x())
+        self._pos_y = float(self.y())
+        self._default_anchor = target_anchor
+        self._linger_elapsed = 0.0
+        self.reset_idle_play_timer(reset_user_inactivity=True)
+        self._walk_mood = (
+            CompanionState.WALK_ANNOYED
+            if (self._emotion_track == "anger" and self._emotion_tier >= 1)
+            else CompanionState.WALK_CALM
+        )
+        self._set_state(self._walk_mood)
+        self._set_motion("anchor_walk")
+        return True
 
     @property
     def is_whiplash_active(self) -> bool:
@@ -1424,6 +1514,9 @@ class DesktopCompanionWidget(QWidget):
         elif self._motion_mode.startswith("idle_"):
             self._step_idle_play(now, dt, geom, dpos)
 
+        elif self._motion_mode == "anchor_walk":
+            self._step_anchor_walk(dt, dpos)
+
         elif self._motion_mode == "walk_home":
             if (
                 self.has_blocking_ui()
@@ -1547,11 +1640,18 @@ class DesktopCompanionWidget(QWidget):
         self._pos_y = float(self.y())
 
         if act == "wander_stroll":
-            min_x = geom.left() + 24
-            max_offset = max(90, min(460, dpos.x() - min_x))
-            min_offset = min(140, max_offset)
-            offset = random.randint(min_offset, max_offset)
-            target_x = max(min_x, dpos.x() - offset)
+            if self._default_anchor == "bottom_left":
+                max_x = geom.right() - self.width() - 24
+                max_offset = max(90, min(460, max_x - dpos.x()))
+                min_offset = min(140, max_offset)
+                offset = random.randint(min_offset, max_offset)
+                target_x = min(max_x, dpos.x() + offset)
+            else:
+                min_x = geom.left() + 24
+                max_offset = max(90, min(460, dpos.x() - min_x))
+                min_offset = min(140, max_offset)
+                offset = random.randint(min_offset, max_offset)
+                target_x = max(min_x, dpos.x() - offset)
             self._idle_play_target = QPoint(target_x, dpos.y())
             self._idle_play_step = 0
             self._set_state(CompanionState.WALK_CALM)
@@ -1567,7 +1667,10 @@ class DesktopCompanionWidget(QWidget):
             self._set_state(CompanionState.THINKING)
             self._set_motion("idle_daydream")
         elif act == "edge_peekaboo":
-            edge_x = max(dpos.x(), geom.right() - self.width() - 8 + 1)
+            if self._default_anchor == "bottom_left":
+                edge_x = min(dpos.x(), geom.left() + 8)
+            else:
+                edge_x = max(dpos.x(), geom.right() - self.width() - 8 + 1)
             self._idle_play_target = QPoint(edge_x, dpos.y())
             self._set_state(CompanionState.WALK_CALM)
             self._set_motion("idle_peek_walk_out")
@@ -1610,7 +1713,10 @@ class DesktopCompanionWidget(QWidget):
         ):
             self._micro_bubble.dismiss()
             if self._motion_mode in ("idle_peek_in", "idle_peek_hold"):
-                self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                if self._peek_edge == "left":
+                    self._pos_x = float(geom.left() + 8)
+                else:
+                    self._pos_x = float(geom.right() - self.width() - 8 + 1)
                 self.move(round(self._pos_x), round(self._pos_y))
             if (self.pos() - dpos).manhattanLength() > 8:
                 self._idle_play_act = ""
@@ -1636,8 +1742,12 @@ class DesktopCompanionWidget(QWidget):
             if elapsed >= self._idle_play_pause_sec:
                 if self._idle_play_step == 0 and random.random() < 0.45:
                     self._idle_play_step = 1
-                    min_x = geom.left() + 24
-                    max_x = max(min_x, dpos.x() - 40)
+                    if self._default_anchor == "bottom_left":
+                        min_x = dpos.x() + 40
+                        max_x = max(min_x, geom.right() - self.width() - 24)
+                    else:
+                        min_x = geom.left() + 24
+                        max_x = max(min_x, dpos.x() - 40)
                     next_x = random.randint(min_x, max_x)
                     self._idle_play_target = QPoint(next_x, dpos.y())
                     self._set_state(CompanionState.WALK_CALM)
@@ -1683,10 +1793,16 @@ class DesktopCompanionWidget(QWidget):
 
         elif self._motion_mode == "idle_peek_walk_out":
             if self._step_walk_to(dt, self._idle_play_target, speed=80.0, state=CompanionState.WALK_CALM):
-                self._peek_edge = "right"
-                self._peek_start_x = self._pos_x
-                self._peek_target_x = float(geom.right() - self.width() + 24)
-                self._facing = -1
+                if self._default_anchor == "bottom_left":
+                    self._peek_edge = "left"
+                    self._peek_start_x = self._pos_x
+                    self._peek_target_x = float(geom.left() - 24)
+                    self._facing = 1
+                else:
+                    self._peek_edge = "right"
+                    self._peek_start_x = self._pos_x
+                    self._peek_target_x = float(geom.right() - self.width() + 24)
+                    self._facing = -1
                 self._set_state(CompanionState.PEEK_ANNOYED)
                 self._set_motion("idle_peek_in")
 
@@ -1700,7 +1816,10 @@ class DesktopCompanionWidget(QWidget):
 
         elif self._motion_mode == "idle_peek_hold":
             if elapsed >= 1.75:
-                self._pos_x = float(geom.right() - self.width() - 8 + 1)
+                if self._peek_edge == "left":
+                    self._pos_x = float(geom.left() + 8)
+                else:
+                    self._pos_x = float(geom.right() - self.width() - 8 + 1)
                 self.move(round(self._pos_x), round(self._pos_y))
                 self._idle_play_act = ""
                 self._returning_from_idle_play = True
@@ -1760,6 +1879,14 @@ class DesktopCompanionWidget(QWidget):
         self.move(round(self._pos_x), round(self._pos_y))
         self.reposition_anchored_windows()
         return False
+
+    def _step_anchor_walk(self, dt: float, target: QPoint) -> None:
+        if self._step_walk_to(dt, target, speed=ANCHOR_WALK_SPEED, state=self._walk_mood):
+            self._facing = 1
+            self._walk_mood = CompanionState.WALK_CALM
+            self.reset_idle_play_timer(reset_user_inactivity=True)
+            self._set_state(self._resting_state())
+            self._set_motion("idle")
 
     def _step_walk_home(self, dt: float, target: QPoint) -> None:
         speed = 105.0 if self._walk_mood == CompanionState.WALK_ANNOYED else 85.0
@@ -1955,6 +2082,7 @@ class DesktopCompanionWidget(QWidget):
 
         is_walking = self._motion_mode in (
             "walk_home",
+            "anchor_walk",
             "idle_wander_walk",
             "idle_peek_walk_out",
         ) or self._peak_phase in ("rage_walk", "sad_run_hide", "sad_walk_medium")

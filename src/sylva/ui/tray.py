@@ -52,6 +52,8 @@ class TrayController:
         on_reset_memory: Callable[[], None] = lambda: None,
         is_autostart: Callable[[], bool] = lambda: False,
         on_toggle_autostart: Callable[[], None] = lambda: None,
+        on_set_anchor: Callable[[str], None] | None = None,
+        get_anchor: Callable[[], str] = lambda: "bottom_right",
         on_quit: Callable[[], None] = lambda: None,
     ) -> None:
         self.app_name = app_name
@@ -69,6 +71,8 @@ class TrayController:
         self._on_reset_memory = on_reset_memory
         self._is_autostart = is_autostart
         self._on_toggle_autostart = on_toggle_autostart
+        self._on_set_anchor = on_set_anchor
+        self._get_anchor = get_anchor
         self._on_quit = on_quit
         self._icon: pystray.Icon | None = None
 
@@ -120,6 +124,28 @@ class TrayController:
                     lambda icon, item: self._on_toggle_whiplash_auto(),
                     checked=lambda item: self._is_whiplash_auto_active(),
                 ),
+            ]
+        )
+        if self._on_set_anchor is not None:
+            items.append(
+                pystray.MenuItem(
+                    "Posisi Default",
+                    pystray.Menu(
+                        pystray.MenuItem(
+                            "Kiri Bawah",
+                            lambda icon, item: self._on_set_anchor("bottom_left"),
+                            checked=lambda item: self._get_anchor() == "bottom_left",
+                        ),
+                        pystray.MenuItem(
+                            "Kanan Bawah",
+                            lambda icon, item: self._on_set_anchor("bottom_right"),
+                            checked=lambda item: self._get_anchor() == "bottom_right",
+                        ),
+                    ),
+                )
+            )
+        items.extend(
+            [
                 pystray.MenuItem("Settings...", lambda icon, item: self._on_settings()),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Mode: Read-Only", lambda icon, item: None, enabled=False),

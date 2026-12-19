@@ -268,10 +268,13 @@ class SylvaApp:
     def sync_visual_mode_ui(self) -> DesktopCompanionWidget | None:
         """Create/show or tear down the Desktop Companion widget on the Qt UI thread."""
         if self.config.visual_mode == VisualMode.DESKTOP_COMPANION:
+            created = False
             if self._companion is None:
                 from sylva.ui.companion_widget import DesktopCompanionWidget
 
                 self._companion = DesktopCompanionWidget()
+                self._companion.set_default_anchor_immediate(self.config.companion.default_anchor)
+                created = True
             self._companion.configure_whiplash(
                 root_dir=self.config.root_dir,
                 whip_length_px=self.config.whiplash_skill.whip_length_px,
@@ -299,7 +302,10 @@ class SylvaApp:
                 on_auto_stop=on_stop_cb,
             )
             if not self._whiplash_active:
-                self._companion.spawn_at_default(show_now=True)
+                if created:
+                    self._companion.spawn_at_default(show_now=True)
+                elif self.config.companion.default_anchor != self._companion.default_anchor:
+                    self._companion.request_default_anchor(self.config.companion.default_anchor)
             if self._chat_window is not None:
                 self._chat_window.set_companion_theme(True)
                 self._companion.attach_quick_chat(self._chat_window)
@@ -684,6 +690,26 @@ class SylvaApp:
 
         self._enqueue_ui(_sync_and_notify)
 
+    def move_default_anchor(self, anchor: str) -> None:
+        """Request moving Desktop Companion default position left/right (non-interruptible while returning)."""
+        target = "bottom_left" if str(anchor).strip().lower() in ("bottom_left", "left") else "bottom_right"
+        if self.config.visual_mode != VisualMode.DESKTOP_COMPANION or self._companion is None:
+            return
+
+        def _apply() -> None:
+            if self._companion is None:
+                return
+            if self._companion.request_default_anchor(target):
+                self.config.companion.default_anchor = target
+                try:
+                    save_config(self.config)
+                except OSError:
+                    logger.warning("Could not persist companion default_anchor=%s", target)
+                if self._tray is not None:
+                    self._tray.refresh_mode(self.get_mode())
+
+        self._enqueue_ui(_apply)
+
     def _build_hotkey_bindings(self) -> list[tuple[str, Callable[[], None]]]:
         return [
             (self.config.hotkeys.analyze, lambda: self.trigger_analyze("")),
@@ -694,6 +720,8 @@ class SylvaApp:
             (self.config.hotkeys.open_settings, self.open_settings),
             (self.config.hotkeys.toggle_whiplash, self.toggle_whiplash_mode),
             (self.config.hotkeys.toggle_whiplash_auto, self.toggle_whiplash_auto_mode),
+            (self.config.hotkeys.move_anchor_left, lambda: self.move_default_anchor("bottom_left")),
+            (self.config.hotkeys.move_anchor_right, lambda: self.move_default_anchor("bottom_right")),
         ]
 
     def reset_memory(self) -> None:
@@ -990,6 +1018,8 @@ class SylvaApp:
             on_reset_memory=self.reset_memory,
             is_autostart=is_autostart_enabled,
             on_toggle_autostart=self.toggle_autostart,
+            on_set_anchor=self.move_default_anchor,
+            get_anchor=lambda: self.config.companion.default_anchor,
             on_quit=self.shutdown,
         )
         self._tray.start()

@@ -91,6 +91,11 @@ VISUAL_MODE_CHOICES: list[tuple[str, str]] = [
     ("Desktop Companion", VisualMode.DESKTOP_COMPANION.value),
 ]
 
+COMPANION_ANCHOR_CHOICES: list[tuple[str, str]] = [
+    ("Kanan Bawah (Default)", "bottom_right"),
+    ("Kiri Bawah", "bottom_left"),
+]
+
 
 def available_mode_choices() -> list[tuple[str, str]]:
     """Return dropdown choices restricted to currently enabled modes."""
@@ -310,12 +315,21 @@ class SettingsWindow(QWidget):
         g0 = self._section("Visual Mode")
         self.combo_visual_mode = make_borderless_combo(VISUAL_MODE_CHOICES, config.visual_mode.value)
         self.combo_visual_mode.currentIndexChanged.connect(self._on_visual_mode_changed)
+        self.combo_companion_anchor = make_borderless_combo(
+            COMPANION_ANCHOR_CHOICES,
+            config.companion.default_anchor,
+        )
         self.toggle_companion_idle_play = BorderlessToggle(config.companion.idle_play_enabled)
         self.toggle_companion_sleep = BorderlessToggle(config.companion.sleep_enabled)
         g0.addLayout(self._row(
             "Tampilan antarmuka",
             "Quiet Tray berjalan di System Tray, Desktop Companion menampilkan karakter interaktif",
             self._wrap_well(self.combo_visual_mode, 220),
+        ))
+        g0.addLayout(self._row(
+            "Posisi default companion",
+            "Sudut rumah karakter di bawah layar (bisa dipindah lewat shortcut)",
+            self._wrap_well(self.combo_companion_anchor, 220),
         ))
         g0.addLayout(self._row(
             "Inisiatif bermain saat idle",
@@ -487,6 +501,8 @@ class SettingsWindow(QWidget):
         self.hk_quick_chat = make_borderless_line_edit(config.hotkeys.quick_chat, mono=True)
         self.hk_emergency_stop = make_borderless_line_edit(config.hotkeys.emergency_stop, mono=True)
         self.hk_open_settings = make_borderless_line_edit(config.hotkeys.open_settings, mono=True)
+        self.hk_move_anchor_left = make_borderless_line_edit(config.hotkeys.move_anchor_left, mono=True)
+        self.hk_move_anchor_right = make_borderless_line_edit(config.hotkeys.move_anchor_right, mono=True)
 
         g4.addLayout(self._row("Shortcut analisis layar", "", self._wrap_well(self.hk_analyze, 180)))
         g4.addLayout(self._row("Shortcut ganti mode", "", self._wrap_well(self.hk_cycle_mode, 180)))
@@ -494,6 +510,8 @@ class SettingsWindow(QWidget):
         g4.addLayout(self._row("Shortcut quick chat (diskusi)", "", self._wrap_well(self.hk_quick_chat, 180)))
         g4.addLayout(self._row("Shortcut emergency stop", "", self._wrap_well(self.hk_emergency_stop, 180)))
         g4.addLayout(self._row("Shortcut buka settings", "", self._wrap_well(self.hk_open_settings, 180)))
+        g4.addLayout(self._row("Pindah posisi ke kiri bawah", "", self._wrap_well(self.hk_move_anchor_left, 180)))
+        g4.addLayout(self._row("Pindah posisi ke kanan bawah", "", self._wrap_well(self.hk_move_anchor_right, 180)))
         body_layout.addLayout(g4)
 
         body_layout.addStretch(1)
@@ -779,6 +797,8 @@ class SettingsWindow(QWidget):
             "Buka settings": self.hk_open_settings.text().strip(),
             "Whiplash Mode": self.hk_toggle_whiplash.text().strip(),
             "Whiplash Auto-Jump": self.hk_toggle_whiplash_auto.text().strip(),
+            "Posisi Kiri Bawah": self.hk_move_anchor_left.text().strip(),
+            "Posisi Kanan Bawah": self.hk_move_anchor_right.text().strip(),
         }
         for label, value in bindings.items():
             try:
@@ -795,6 +815,7 @@ class SettingsWindow(QWidget):
 
         updated = self._base_config.model_copy(deep=True)
         updated.visual_mode = VisualMode(str(self.combo_visual_mode.currentData()))
+        updated.companion.default_anchor = str(self.combo_companion_anchor.currentData() or "bottom_right")
         updated.companion.idle_play_enabled = self.toggle_companion_idle_play.isChecked()
         updated.companion.sleep_enabled = self.toggle_companion_sleep.isChecked()
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
@@ -823,6 +844,8 @@ class SettingsWindow(QWidget):
         updated.hotkeys.open_settings = bindings["Buka settings"]
         updated.hotkeys.toggle_whiplash = bindings["Whiplash Mode"]
         updated.hotkeys.toggle_whiplash_auto = bindings["Whiplash Auto-Jump"]
+        updated.hotkeys.move_anchor_left = bindings["Posisi Kiri Bawah"]
+        updated.hotkeys.move_anchor_right = bindings["Posisi Kanan Bawah"]
 
         autostart_val = self.toggle_autostart.isChecked()
         self.close()
