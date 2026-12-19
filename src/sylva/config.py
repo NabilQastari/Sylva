@@ -107,12 +107,14 @@ class QuickChatConfig(BaseModel):
 
 
 CompanionAnchor = Literal["bottom_right", "bottom_left"]
+CompanionPaletteName = Literal["lavender", "blue", "red", "green", "yellow"]
 
 
 class CompanionConfig(BaseModel):
-    """Behavior settings for Desktop Companion idle initiative and default anchor."""
+    """Behavior settings for Desktop Companion idle initiative, anchor, and palette."""
 
     default_anchor: CompanionAnchor = "bottom_right"
+    palette: CompanionPaletteName = "lavender"
     idle_play_enabled: bool = True
     idle_play_min_seconds: int = Field(default=120, ge=15, le=3600)
     idle_play_max_seconds: int = Field(default=210, ge=15, le=3600)

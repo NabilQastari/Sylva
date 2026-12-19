@@ -27,6 +27,12 @@ from sylva.brain.agy_adapter import (
 from sylva.config import AppConfig, OperatingMode, VisualMode
 from sylva.system.hotkeys import parse_hotkey
 from sylva.ui.app_icon import load_app_icon
+from sylva.ui.companion_renderer import (
+    COMPANION_PALETTES,
+    get_active_companion_palette,
+    get_companion_palette,
+    set_active_companion_palette,
+)
 from sylva.ui.companion_bubbles import (
     BUBBLE_BG_BOTTOM,
     BUBBLE_BG_TOP,
@@ -95,6 +101,45 @@ COMPANION_ANCHOR_CHOICES: list[tuple[str, str]] = [
     ("Kanan Bawah (Default)", "bottom_right"),
     ("Kiri Bawah", "bottom_left"),
 ]
+
+
+class _PaletteSwatchButton(QPushButton):
+    """Crisp circular color swatch button with active outer ring for palette selection."""
+
+    def __init__(self, palette_key: str, primary_hex: str, visor_hex: str, label: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.palette_key = palette_key
+        self._primary = QColor(primary_hex)
+        self._visor = QColor(visor_hex)
+        self._selected = False
+        self._dark_ring = False
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(label)
+        self.setFlat(True)
+        self.setStyleSheet("QPushButton { border: none; background: transparent; padding: 0px; }")
+
+    def set_selected(self, selected: bool, dark_ring: bool = False) -> None:
+        self._selected = bool(selected)
+        self._dark_ring = bool(dark_ring)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._selected:
+            ring_col = self._visor if self._dark_ring else QColor("#EDEDED")
+            painter.setPen(QColor(0, 0, 0, 0))
+            painter.setBrush(ring_col)
+            painter.drawEllipse(QRectF(1.0, 1.0, 24.0, 24.0))
+            painter.setBrush(QColor(255, 255, 255, 235) if self._dark_ring else QColor("#18181b"))
+            painter.drawEllipse(QRectF(3.0, 3.0, 20.0, 20.0))
+            painter.setBrush(self._primary)
+            painter.drawEllipse(QRectF(4.5, 4.5, 17.0, 17.0))
+        else:
+            painter.setPen(QColor(0, 0, 0, 38) if self._dark_ring else QColor(255, 255, 255, 42))
+            painter.setBrush(self._primary)
+            painter.drawEllipse(QRectF(4.0, 4.0, 18.0, 18.0))
 
 
 def available_mode_choices() -> list[tuple[str, str]]:
@@ -174,6 +219,10 @@ class SettingsWindow(QWidget):
         self._last_quota_snapshot: QuotaSnapshot | None = None
         self._quota_active_pills: list[tuple[str, QLabel]] = []
         self._companion_theme = False
+        self._initial_palette_key = config.companion.palette
+        self._selected_palette = config.companion.palette
+        self._saved_changes = False
+        self._palette_buttons: dict[str, _PaletteSwatchButton] = {}
         self._section_labels: list[QLabel] = []
         self._row_title_labels: list[QLabel] = []
         self._row_sub_labels: list[QLabel] = []
@@ -330,6 +379,27 @@ class SettingsWindow(QWidget):
             "Posisi default companion",
             "Sudut rumah karakter di bawah layar (bisa dipindah lewat shortcut)",
             self._wrap_well(self.combo_companion_anchor, 220),
+        ))
+        palette_row_widget = QWidget()
+        palette_row_widget.setStyleSheet("background: transparent; border: none;")
+        pal_lay = QHBoxLayout(palette_row_widget)
+        pal_lay.setContentsMargins(0, 0, 0, 0)
+        pal_lay.setSpacing(6)
+        for pkey, pal in COMPANION_PALETTES.items():
+            swatch = _PaletteSwatchButton(pkey, pal.primary, pal.visor, pal.label, palette_row_widget)
+            swatch.clicked.connect(lambda _checked=False, k=pkey: self._select_palette(k))
+            self._palette_buttons[pkey] = swatch
+            pal_lay.addWidget(swatch)
+        self._palette_name_lbl = QLabel(get_companion_palette(self._selected_palette).label, palette_row_widget)
+        self._palette_name_lbl.setStyleSheet(
+            f"color: {TEXT_MUTED}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; min-width: 78px;"
+        )
+        pal_lay.addWidget(self._palette_name_lbl)
+        g0.addLayout(self._row(
+            "Tema warna companion",
+            "Ubah warna karakter & seluruh UI Companion tanpa menutupi warna emosi",
+            palette_row_widget,
         ))
         g0.addLayout(self._row(
             "Inisiatif bermain saat idle",
@@ -567,28 +637,51 @@ class SettingsWindow(QWidget):
         self._input_wells.append(well)
         return well
 
+    def _select_palette(self, palette_key: str) -> None:
+        self._selected_palette = get_companion_palette(palette_key).key
+        set_active_companion_palette(self._selected_palette)
+        self.apply_visual_mode_theme(
+            str(self.combo_visual_mode.currentData() or "") == VisualMode.DESKTOP_COMPANION.value
+        )
+
+    def _refresh_palette_swatches(self) -> None:
+        c = self._companion_theme
+        pal = get_companion_palette(self._selected_palette)
+        for key, btn in self._palette_buttons.items():
+            btn.set_selected(key == self._selected_palette, dark_ring=c)
+        if hasattr(self, "_palette_name_lbl"):
+            fg_muted = pal.text_muted if c else TEXT_MUTED
+            self._palette_name_lbl.setText(pal.label)
+            self._palette_name_lbl.setStyleSheet(
+                f"color: {fg_muted}; border: none; background: transparent; "
+                "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; min-width: 78px;"
+            )
+
     def _on_visual_mode_changed(self) -> None:
         self.apply_visual_mode_theme(
             str(self.combo_visual_mode.currentData() or "") == VisualMode.DESKTOP_COMPANION.value
         )
 
     def apply_visual_mode_theme(self, companion_theme: bool) -> None:
-        """Apply Quiet Tray Graphite or Desktop Companion Lavender palette to Settings."""
+        """Apply Quiet Tray Graphite or active Desktop Companion palette to Settings."""
         self._companion_theme = bool(companion_theme)
         c = self._companion_theme
+        pal = get_companion_palette(self._selected_palette)
+        if c:
+            set_active_companion_palette(pal.key)
 
         if c:
-            self._card.set_surface_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
-            fg_primary, fg_secondary, fg_muted = BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY, BUBBLE_TEXT_MUTED
-            handle_bg = BUBBLE_RAISED_HOVER
-            keycap_bg = BUBBLE_KEYCAP
-            quota_well_bg, q_top, q_left = BUBBLE_WELL_BG, 28, 14
+            self._card.set_surface_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
+            fg_primary, fg_secondary, fg_muted = pal.text_primary, pal.text_secondary, pal.text_muted
+            handle_bg = pal.bubble_raised_hover
+            keycap_bg = pal.bubble_keycap
+            quota_well_bg, q_top, q_left = pal.bubble_well, 28, 14
             input_well_bg, i_top, i_left = "#FFFFFF", 16, 8
-            btn_bg, btn_hover, btn_pressed = BUBBLE_RAISED, BUBBLE_RAISED_HOVER, BUBBLE_RAISED_PRESSED
-            sel_bg = "#B9A7D0"
-            combo_view_bg, combo_sel_bg = "#FFFFFF", BUBBLE_RAISED
-            track_hex = BUBBLE_RAISED_HOVER
-            pill_bg, pill_fg = "#DCD3EE", BUBBLE_CTA_BG
+            btn_bg, btn_hover, btn_pressed = pal.bubble_raised, pal.bubble_raised_hover, pal.bubble_raised_pressed
+            sel_bg = pal.primary
+            combo_view_bg, combo_sel_bg = "#FFFFFF", pal.bubble_raised
+            track_hex = pal.bubble_raised_hover
+            pill_bg, pill_fg = pal.pill_bg, pal.cta_bg
         else:
             self._card.set_surface_colors("#1c1c20", BG_PANEL)
             fg_primary, fg_secondary, fg_muted = TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED
@@ -717,10 +810,11 @@ class SettingsWindow(QWidget):
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 10px;"
             )
 
+        self._refresh_palette_swatches()
         if c:
             style_lavender_button(self._cancel_btn, primary=False, height=32, radius=8)
             self._cancel_btn.setStyleSheet(
-                self._cancel_btn.styleSheet().replace(BUBBLE_TEXT_PRIMARY, BUBBLE_TEXT_SECONDARY)
+                self._cancel_btn.styleSheet().replace(pal.text_primary, pal.text_secondary)
             )
             style_lavender_button(self.save_btn, primary=True, height=32, radius=8)
         else:
@@ -816,6 +910,7 @@ class SettingsWindow(QWidget):
         updated = self._base_config.model_copy(deep=True)
         updated.visual_mode = VisualMode(str(self.combo_visual_mode.currentData()))
         updated.companion.default_anchor = str(self.combo_companion_anchor.currentData() or "bottom_right")
+        updated.companion.palette = self._selected_palette
         updated.companion.idle_play_enabled = self.toggle_companion_idle_play.isChecked()
         updated.companion.sleep_enabled = self.toggle_companion_sleep.isChecked()
         updated.notifications.auto_copy_full_answer = self.toggle_auto_copy.isChecked()
@@ -848,6 +943,7 @@ class SettingsWindow(QWidget):
         updated.hotkeys.move_anchor_right = bindings["Posisi Kanan Bawah"]
 
         autostart_val = self.toggle_autostart.isChecked()
+        self._saved_changes = True
         self.close()
         self._on_save(updated, autostart_val)
 
@@ -1074,6 +1170,8 @@ class SettingsWindow(QWidget):
     def closeEvent(self, event) -> None:  # noqa: N802
         self._closing = True
         self._quota_timer.stop()
+        if not self._saved_changes:
+            set_active_companion_palette(self._initial_palette_key)
         self._quota_pending = None
         if self in _ACTIVE_SETTINGS:
             _ACTIVE_SETTINGS.remove(self)

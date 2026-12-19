@@ -26,6 +26,8 @@ from sylva.ui.companion_renderer import (
     CompanionRenderer,
     CompanionState,
     build_pose_for_state,
+    get_active_companion_palette,
+    set_active_companion_palette,
 )
 
 if TYPE_CHECKING:
@@ -219,7 +221,7 @@ class DesktopCompanionWidget(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.ArrowCursor)
 
-        self._renderer = CompanionRenderer()
+        self._renderer = CompanionRenderer(get_active_companion_palette())
         self._state = CompanionState.IDLE
         self._motion_mode = "idle"
         self._state_started_at = time.monotonic()
@@ -354,6 +356,20 @@ class DesktopCompanionWidget(QWidget):
         if self._motion_mode in ("idle", "tap_pause"):
             return (self.pos() - self.default_pos()).manhattanLength() <= 8
         return False
+
+    def set_palette(self, palette_name: str) -> None:
+        """Apply a full-theme color palette across companion, Whiplash, bubbles, and Quick Chat."""
+        pal = set_active_companion_palette(palette_name)
+        self._renderer.set_palette(pal)
+        self._whiplash_renderer.set_palette(pal)
+        self._micro_bubble.apply_palette()
+        self._thinking_bubble.apply_palette()
+        self._output_bubble.apply_palette()
+        if self._prompt_bubble is not None:
+            self._prompt_bubble.apply_palette()
+        if self._chat_window is not None and hasattr(self._chat_window, "refresh_palette"):
+            self._chat_window.refresh_palette()
+        self.update()
 
     def set_default_anchor_immediate(self, anchor: str) -> None:
         """Set default anchor without animating (used on initial startup)."""

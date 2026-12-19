@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from sylva.config import OperatingMode
+from sylva.ui.companion_renderer import get_active_companion_palette
 from sylva.ui.theme import (
     SHADOW_MARGIN,
     BorderlessToggle,
@@ -142,33 +143,34 @@ def style_lavender_button(
     radius: int | None = None,
     white_bg: bool = False,
 ) -> QPushButton:
-    """Borderless Lavender/Midnight Navy pill button style for Companion bubbles."""
+    """Borderless themed pill button style for Companion bubbles."""
+    pal = get_active_companion_palette()
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     btn.setFixedHeight(height)
     r = height // 2 if radius is None else radius
     if primary:
         btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BUBBLE_CTA_BG}; color: {BUBBLE_CTA_TEXT}; "
+            f"QPushButton {{ background-color: {pal.cta_bg}; color: {pal.cta_text}; "
             f"border: none; border-radius: {r}px; padding: 0 14px; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background-color: {BUBBLE_CTA_HOVER}; }}"
-            f"QPushButton:pressed {{ background-color: {BUBBLE_CTA_PRESSED}; }}"
+            f"QPushButton:hover {{ background-color: {pal.cta_hover}; }}"
+            f"QPushButton:pressed {{ background-color: {pal.cta_pressed}; }}"
         )
     elif white_bg:
         btn.setStyleSheet(
-            f"QPushButton {{ background-color: #FFFFFF; color: {BUBBLE_TEXT_PRIMARY}; "
+            f"QPushButton {{ background-color: #FFFFFF; color: {pal.text_primary}; "
             f"border: none; border-radius: {r}px; padding: 0 12px; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 500; }}"
-            f"QPushButton:hover {{ background-color: {BUBBLE_RAISED}; }}"
-            f"QPushButton:pressed {{ background-color: {BUBBLE_RAISED_HOVER}; }}"
+            f"QPushButton:hover {{ background-color: {pal.bubble_raised}; }}"
+            f"QPushButton:pressed {{ background-color: {pal.bubble_raised_hover}; }}"
         )
     else:
         btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BUBBLE_RAISED}; color: {BUBBLE_TEXT_PRIMARY}; "
+            f"QPushButton {{ background-color: {pal.bubble_raised}; color: {pal.text_primary}; "
             f"border: none; border-radius: {r}px; padding: 0 12px; "
             "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 500; }}"
-            f"QPushButton:hover {{ background-color: {BUBBLE_RAISED_HOVER}; }}"
-            f"QPushButton:pressed {{ background-color: {BUBBLE_RAISED_PRESSED}; }}"
+            f"QPushButton:hover {{ background-color: {pal.bubble_raised_hover}; }}"
+            f"QPushButton:pressed {{ background-color: {pal.bubble_raised_pressed}; }}"
         )
     return btn
 
@@ -213,12 +215,17 @@ class HoverIconButton(QPushButton):
         self.update()
         super().leaveEvent(event)
 
+    def set_bg_color(self, bg_hex: str) -> None:
+        self._bg = QColor(bg_hex)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = get_active_companion_palette()
         if self._hovered:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#2E2E34") if self._dark_theme else QColor(BUBBLE_RAISED_HOVER))
+            painter.setBrush(QColor("#2E2E34") if self._dark_theme else QColor(pal.bubble_raised_hover))
             painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), 6.0, 6.0)
 
         if self._confirmed:
@@ -226,7 +233,7 @@ class HoverIconButton(QPushButton):
         elif self._dark_theme:
             color = QColor("#EDEDED" if self._hovered else "#A1A1A6")
         else:
-            color = QColor(BUBBLE_TEXT_PRIMARY if self._hovered else BUBBLE_TEXT_SECONDARY)
+            color = QColor(pal.text_primary if self._hovered else pal.text_secondary)
         painter.setPen(QPen(color, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
@@ -272,6 +279,10 @@ class MiniVisorBadge(QWidget):
             self._expression = normalized
             self.update()
 
+    def set_bg_color(self, bg_hex: str) -> None:
+        self._bg = QColor(bg_hex)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -279,7 +290,8 @@ class MiniVisorBadge(QWidget):
         soothed = expr.endswith("_soothed")
         base_expr = expr[:-8] if soothed else expr
 
-        # Visor body tint subtly reflects intense emotions
+        # Visor body tint subtly reflects intense emotions; neutral visor follows active palette
+        pal = get_active_companion_palette()
         if base_expr == "rage":
             bg = QColor("#3E1822")
         elif base_expr == "angry_t2":
@@ -287,7 +299,7 @@ class MiniVisorBadge(QWidget):
         elif base_expr in ("cry_loud", "cry_medium", "sad_t2"):
             bg = QColor("#182140")
         else:
-            bg = QColor(BUBBLE_CTA_BG)
+            bg = QColor(pal.visor)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(bg)
@@ -411,6 +423,10 @@ class _PillContainer(QFrame):
         self._bg = QColor(bg_hex)
         self.setStyleSheet("border: none; background: transparent;")
 
+    def set_bg_color(self, bg_hex: str) -> None:
+        self._bg = QColor(bg_hex)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -421,9 +437,10 @@ class _PillContainer(QFrame):
 
 
 def make_lavender_keycap(text: str) -> QLabel:
+    pal = get_active_companion_palette()
     lbl = QLabel(text)
     lbl.setStyleSheet(
-        f"background-color: {BUBBLE_KEYCAP}; color: {BUBBLE_TEXT_SECONDARY}; "
+        f"background-color: {pal.bubble_keycap}; color: {pal.text_secondary}; "
         "border: none; border-radius: 5px; padding: 2px 7px; "
         "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px;"
     )
@@ -438,6 +455,10 @@ class LavenderWell(QFrame):
         self._radius = radius
         self.setStyleSheet("border: none; background: transparent;")
 
+    def set_bg_color(self, bg_hex: str) -> None:
+        self._bg = QColor(bg_hex)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -446,11 +467,13 @@ class LavenderWell(QFrame):
         path.addRoundedRect(rect, self._radius, self._radius)
         painter.setClipPath(path)
 
-        painter.fillPath(path, QColor(BUBBLE_WELL_BG))
+        pal = get_active_companion_palette()
+        painter.fillPath(path, QColor(pal.bubble_well))
 
+        visor_c = QColor(pal.visor)
         top_shadow = QLinearGradient(0, 0, 0, 7)
-        top_shadow.setColorAt(0.0, QColor(32, 36, 61, 30))
-        top_shadow.setColorAt(1.0, QColor(32, 36, 61, 0))
+        top_shadow.setColorAt(0.0, QColor(visor_c.red(), visor_c.green(), visor_c.blue(), 30))
+        top_shadow.setColorAt(1.0, QColor(visor_c.red(), visor_c.green(), visor_c.blue(), 0))
         painter.fillRect(0, 0, self.width(), 7, top_shadow)
 
 
@@ -462,8 +485,9 @@ class SpeechBubbleCard(QFrame):
         self._radius = radius
         self._tail_side = "bottom"
         self._tail_offset = 48.0
-        self._top_color = QColor(BUBBLE_BG_TOP)
-        self._bottom_color = QColor(BUBBLE_BG_BOTTOM)
+        pal = get_active_companion_palette()
+        self._top_color = QColor(pal.bubble_bg_top)
+        self._bottom_color = QColor(pal.bubble_bg_bottom)
         self.setObjectName("SpeechBubbleCard")
         self.setStyleSheet("QFrame#SpeechBubbleCard { border: none; background: transparent; }")
 
@@ -475,6 +499,10 @@ class SpeechBubbleCard(QFrame):
     def set_tail(self, side: str, offset: float) -> None:
         self._tail_side = side
         self._tail_offset = offset
+        self.update()
+
+    def set_bg_color(self, bg_hex: str) -> None:
+        self._bg = QColor(bg_hex)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -666,8 +694,18 @@ class CompanionMicroBubble(_AnchoredBubbleBase):
         )
         layout.addWidget(self.label)
         self._body_layout.addWidget(self._content)
+        self.apply_palette()
+
+    def apply_palette(self) -> None:
+        pal = get_active_companion_palette()
+        self.card.set_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
+        self.label.setStyleSheet(
+            f"color: {pal.text_primary}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px; font-weight: 500;"
+        )
 
     def show_message(self, text: str, anchor_rect: QRect, duration_ms: int = 1600) -> None:
+        self.apply_palette()
         self.label.setText(text)
         fm = QFontMetrics(self.label.font())
         bounds = fm.boundingRect(
@@ -702,8 +740,18 @@ class CompanionThinkingBubble(_AnchoredBubbleBase):
         )
         layout.addWidget(self.label)
         self._body_layout.addWidget(content)
+        self.apply_palette()
+
+    def apply_palette(self) -> None:
+        pal = get_active_companion_palette()
+        self.card.set_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
+        self.label.setStyleSheet(
+            f"color: {pal.text_muted}; border: none; background: transparent; "
+            "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 13px; font-weight: 600;"
+        )
 
     def show_thinking(self, anchor_rect: QRect, label: str = "...") -> None:
+        self.apply_palette()
         self.label.setText(label)
         self.anchor_to(anchor_rect)
         self.show()
@@ -799,6 +847,29 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         footer.addStretch(1)
         self._root.addWidget(self._footer_widget)
         self._body_layout.addWidget(content)
+        self.apply_palette()
+
+    def apply_palette(self) -> None:
+        pal = get_active_companion_palette()
+        self.card.set_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
+        self.title_lbl.setStyleSheet(
+            f"color: {pal.text_muted}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
+            "font-size: 11px; font-weight: 600;"
+        )
+        self._hover_bar.setStyleSheet(
+            f"QFrame {{ background-color: {pal.bubble_raised}; border: none; border-radius: 10px; }}"
+        )
+        self.summary_lbl.setStyleSheet(
+            f"color: {pal.text_primary}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px;"
+        )
+        style_lavender_button(self.run_btn, primary=True, height=26)
+        style_lavender_button(self.cancel_btn, primary=False, height=26)
+        self._visor_badge.update()
+        self.copy_btn.update()
+        self.detail_btn.update()
+        self.close_btn.update()
 
     @staticmethod
     def _format_context_title(title: str) -> str:
@@ -834,7 +905,8 @@ class CompanionOutputBubble(_AnchoredBubbleBase):
         self.copy_btn.set_confirmed(False)
         self.copy_btn.setToolTip("Salin jawaban")
 
-        self.card.set_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
+        pal = get_active_companion_palette()
+        self.card.set_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
         self._header_widget.setVisible(True)
         self._visor_badge.setVisible(True)
         self.summary_lbl.setVisible(True)
@@ -940,8 +1012,8 @@ class CompanionPromptBubble(_AnchoredBubbleBase):
         header.addWidget(self._mode_pill)
         header.addStretch(1)
 
-        esc_pill = make_lavender_keycap("Esc")
-        header.addWidget(esc_pill)
+        self._esc_pill = make_lavender_keycap("Esc")
+        header.addWidget(self._esc_pill)
         root.addLayout(header)
 
         # Single-piece white pill input with inline Midnight Navy Kirim button
@@ -976,6 +1048,28 @@ class CompanionPromptBubble(_AnchoredBubbleBase):
 
         root.addWidget(input_capsule)
         self._body_layout.addWidget(content)
+        self.apply_palette()
+
+    def apply_palette(self) -> None:
+        pal = get_active_companion_palette()
+        self.card.set_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
+        self._mode_pill.set_bg_color(pal.bubble_raised)
+        self._mode_lbl.setStyleSheet(
+            f"color: {pal.text_secondary}; border: none; background: transparent; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500;"
+        )
+        self._esc_pill.setStyleSheet(
+            f"background-color: {pal.bubble_keycap}; color: {pal.text_secondary}; "
+            "border: none; border-radius: 5px; padding: 2px 7px; "
+            "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px;"
+        )
+        self.entry.setStyleSheet(
+            f"QLineEdit {{ background: transparent; color: {pal.text_primary}; border: none; "
+            f"selection-background-color: {pal.primary}; "
+            "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px; }}"
+        )
+        style_lavender_button(self.send_btn, primary=True, height=28, radius=10)
+        self._visor_badge.update()
 
     @staticmethod
     def _short_mode_label(mode: OperatingMode) -> str:

@@ -41,6 +41,7 @@ from sylva.ui.companion_bubbles import (
     compute_anchored_layout,
     style_lavender_button,
 )
+from sylva.ui.companion_renderer import get_active_companion_palette
 from sylva.ui.theme import (
     BG_KEYCAP,
     BG_PANEL,
@@ -199,11 +200,12 @@ class _ChatBubble(QFrame):
         self._companion_theme = companion_theme
         is_user = self._role == "user"
         if companion_theme:
-            bg = BUBBLE_CTA_BG if is_user else "#FFFFFF"
-            fg = BUBBLE_CTA_TEXT if is_user else BUBBLE_TEXT_PRIMARY
-            muted = BUBBLE_TEXT_SECONDARY
-            hover_bg = BUBBLE_RAISED_HOVER
-            badge_fg = "#B9A7D0"
+            pal = get_active_companion_palette()
+            bg = pal.cta_bg if is_user else "#FFFFFF"
+            fg = pal.cta_text if is_user else pal.text_primary
+            muted = pal.text_secondary
+            hover_bg = pal.bubble_raised_hover
+            badge_fg = pal.primary
             sharp_corner = "border-bottom-right-radius: 5px;" if is_user else "border-bottom-left-radius: 5px;"
             self._card.setMaximumWidth(272)
             self._card.setStyleSheet(
@@ -574,23 +576,24 @@ class QuickChatWindow(QWidget):
         self._card_layout.setContentsMargins(left, top, right, bottom)
 
     def _refresh_layar_chip(self) -> None:
+        pal = get_active_companion_palette()
         active = self.screen_toggle.isChecked()
         if active:
             self._layar_chip.setText("● Layar")
             self._layar_chip.setStyleSheet(
-                f"QPushButton {{ background-color: {BUBBLE_CTA_BG}; color: {BUBBLE_CTA_TEXT}; "
+                f"QPushButton {{ background-color: {pal.cta_bg}; color: {pal.cta_text}; "
                 "border: none; border-radius: 12px; padding: 0 11px; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 600; }}"
-                f"QPushButton:hover {{ background-color: {BUBBLE_CTA_HOVER}; }}"
-                f"QPushButton:pressed {{ background-color: {BUBBLE_CTA_PRESSED}; }}"
+                f"QPushButton:hover {{ background-color: {pal.cta_hover}; }}"
+                f"QPushButton:pressed {{ background-color: {pal.cta_pressed}; }}"
             )
         else:
             self._layar_chip.setText("Layar")
             self._layar_chip.setStyleSheet(
-                f"QPushButton {{ background-color: {BUBBLE_RAISED}; color: {BUBBLE_TEXT_SECONDARY}; "
+                f"QPushButton {{ background-color: {pal.bubble_raised}; color: {pal.text_secondary}; "
                 "border: none; border-radius: 12px; padding: 0 11px; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px; font-weight: 500; }}"
-                f"QPushButton:hover {{ background-color: {BUBBLE_RAISED_HOVER}; color: {BUBBLE_TEXT_PRIMARY}; }}"
+                f"QPushButton:hover {{ background-color: {pal.bubble_raised_hover}; color: {pal.text_primary}; }}"
             )
 
     def anchor_to_rect(self, anchor_rect: QRect) -> None:
@@ -611,17 +614,23 @@ class QuickChatWindow(QWidget):
         if not self._companion_theme:
             self._card.set_speech_tail(False)
 
-    def set_companion_theme(self, enabled: bool) -> None:
-        """Switch Quick Chat between Quiet Graphite (Quiet Tray) and Opsi 1 Speech Bubble."""
+    def refresh_palette(self) -> None:
+        """Re-apply the currently active Desktop Companion palette if Companion theme is enabled."""
+        if self._companion_theme:
+            self.set_companion_theme(True, force=True)
+
+    def set_companion_theme(self, enabled: bool, force: bool = False) -> None:
+        """Switch Quick Chat between Quiet Graphite (Quiet Tray) and themed Speech Bubble."""
         enabled = bool(enabled)
-        if self._companion_theme == enabled:
+        if self._companion_theme == enabled and not force:
             return
         self._companion_theme = enabled
         if enabled:
+            pal = get_active_companion_palette()
             self._expanded_width = 356 + SHADOW_MARGIN * 2
             self._expanded_height = 440 + TAIL_HEIGHT + SHADOW_MARGIN * 2
             self._card._radius = 20
-            self._card.set_surface_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
+            self._card.set_surface_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
             self._apply_tail_margins("bottom")
             self._card.set_speech_tail(True, "bottom", 260.0)
             self.well.set_well_colors("#00000000", top_alpha=0, left_alpha=0)
@@ -631,18 +640,19 @@ class QuickChatWindow(QWidget):
 
             self._mode_dot.setVisible(False)
             self._visor_badge.setVisible(True)
+            self._visor_badge.update()
             self.title_lbl.setText("SYLVA")
             self.title_lbl.setStyleSheet(
-                f"color: {BUBBLE_TEXT_PRIMARY}; border: none; background: transparent; "
+                f"color: {pal.text_primary}; border: none; background: transparent; "
                 "font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-size: 14px; font-weight: 600;"
             )
             self.model_lbl.setStyleSheet(
-                f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; "
+                f"color: {pal.text_muted}; border: none; background: transparent; "
                 "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 10px;"
             )
             self.empty_hint.setText("Ruang diskusi SYLVA.\nKetik pertanyaan atau tempel gambar di bawah.")
             self.empty_hint.setStyleSheet(
-                f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; padding: 28px 16px; "
+                f"color: {pal.text_muted}; border: none; background: transparent; padding: 28px 16px; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12px;"
             )
             self.screen_toggle.setVisible(False)
@@ -653,29 +663,29 @@ class QuickChatWindow(QWidget):
             self.esc_cap.setVisible(False)
             self._close_pill_btn.setVisible(True)
             self.status_lbl.setStyleSheet(
-                f"color: {BUBBLE_TEXT_MUTED}; border: none; background: transparent; "
+                f"color: {pal.text_muted}; border: none; background: transparent; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
             )
             self.input_box.setPlaceholderText("Tanya atau lanjutkan diskusi...")
             self.input_box.setStyleSheet(
-                f"QPlainTextEdit {{ background: transparent; color: {BUBBLE_TEXT_PRIMARY}; border: none; "
-                "selection-background-color: #B9A7D0; "
+                f"QPlainTextEdit {{ background: transparent; color: {pal.text_primary}; border: none; "
+                f"selection-background-color: {pal.primary}; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 13px; }}"
                 "QScrollBar:vertical { background: transparent; width: 4px; border: none; }"
-                f"QScrollBar::handle:vertical {{ background: {BUBBLE_RAISED_HOVER}; border-radius: 2px; }}"
+                f"QScrollBar::handle:vertical {{ background: {pal.bubble_raised_hover}; border-radius: 2px; }}"
             )
             self.scroll_area.setStyleSheet(
                 "QScrollArea { background: transparent; border: none; }"
                 "QScrollArea > QWidget > QWidget { background: transparent; border: none; }"
                 "QScrollBar:vertical { background: transparent; width: 6px; border: none; }"
-                f"QScrollBar::handle:vertical {{ background: {BUBBLE_RAISED_HOVER}; border-radius: 3px; min-height: 24px; }}"
+                f"QScrollBar::handle:vertical {{ background: {pal.bubble_raised_hover}; border-radius: 3px; min-height: 24px; }}"
                 "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
             )
             self.attachment_bar.setStyleSheet(
-                f"QFrame {{ background-color: {BUBBLE_RAISED}; border: none; border-radius: 8px; }}"
+                f"QFrame {{ background-color: {pal.bubble_raised}; border: none; border-radius: 8px; }}"
             )
             self.attachment_lbl.setStyleSheet(
-                f"color: {BUBBLE_TEXT_SECONDARY}; border: none; background: transparent; "
+                f"color: {pal.text_secondary}; border: none; background: transparent; "
                 "font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 11px;"
             )
             style_lavender_button(self.reset_btn, primary=False, height=22, radius=8)
@@ -687,6 +697,8 @@ class QuickChatWindow(QWidget):
             style_lavender_button(self.paste_img_btn, primary=False, height=24, radius=12)
             style_lavender_button(self.clear_attachment_btn, primary=False, height=22, radius=8)
             style_lavender_button(self.send_btn, primary=True, height=26, radius=13)
+            for bubble in self.findChildren(_ChatBubble):
+                bubble.apply_theme(True)
         else:
             self._expanded_width = 440 + SHADOW_MARGIN * 2
             self._expanded_height = 560 + SHADOW_MARGIN * 2

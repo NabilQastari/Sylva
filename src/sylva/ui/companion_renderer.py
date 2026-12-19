@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -536,6 +536,290 @@ def build_pose_for_state(
     )
 
 
+@dataclass(frozen=True)
+class CompanionPalette:
+    """Full-theme identity palette paired with anti-clash semantic emotion overrides."""
+
+    key: str
+    label: str
+    primary: str
+    secondary: str
+    visor: str
+    accent_soft: str
+    limb_front: str
+    limb_back: str
+    eye_primary: str
+    eye_muted: str
+    accent_speak: str
+    bubble_bg_top: str
+    bubble_bg_bottom: str
+    bubble_well: str
+    bubble_raised: str
+    bubble_raised_hover: str
+    bubble_raised_pressed: str
+    bubble_keycap: str
+    text_primary: str
+    text_secondary: str
+    text_muted: str
+    cta_bg: str
+    cta_hover: str
+    cta_pressed: str
+    cta_text: str
+    pill_bg: str
+    toggle_off_thumb: str
+    mood_tints: dict[str, str] = field(default_factory=dict)
+    mood_strength_strong: float = 0.58
+    mood_strength_soft: float = 0.38
+    tear_color: str = "#7EB6E8"
+    dizzy_eye_color: str = "#98D4B0"
+    anger_mark_normal: str = "#F28B82"
+    anger_mark_rage: str = "#FFE066"
+    blush_rgb: tuple[int, int, int] = (242, 155, 178)
+    flame_top: str = "#FFD452"
+    flame_mid: str = "#FF6826"
+    flame_bot: str = "#C62222"
+    flame_inner_alpha: int = 175
+    annoyed_brow: str = "#E5AE7E"
+    angry_brow: str = "#FF8080"
+
+
+COMPANION_PALETTES: dict[str, CompanionPalette] = {
+    "lavender": CompanionPalette(
+        key="lavender",
+        label="Lavender",
+        primary="#B9A7D0",
+        secondary="#7663A6",
+        visor="#20243D",
+        accent_soft="#D8C9E8",
+        limb_front="#7663A6",
+        limb_back="#5F4E8A",
+        eye_primary="#EAE7F2",
+        eye_muted="#B9A7D0",
+        accent_speak="#D8C9E8",
+        bubble_bg_top="#F8F6FC",
+        bubble_bg_bottom="#EFEBF7",
+        bubble_well="#E4DFF0",
+        bubble_raised="#E4DFF0",
+        bubble_raised_hover="#D7CEE8",
+        bubble_raised_pressed="#C6B6E0",
+        bubble_keycap="#E4DFF0",
+        text_primary="#20243D",
+        text_secondary="#534A75",
+        text_muted="#7E6FA8",
+        cta_bg="#20243D",
+        cta_hover="#2C3152",
+        cta_pressed="#181B2E",
+        cta_text="#F5F3FA",
+        pill_bg="#DCD3EE",
+        toggle_off_thumb="#8E80B8",
+        mood_tints={
+            "angry": "#D64B55",
+            "rage": "#E03E36",
+            "annoyed": "#D98E54",
+            "sad": "#679AD4",
+            "sad_deep": "#4A7AB8",
+            "dizzy": "#66B287",
+        },
+    ),
+    "blue": CompanionPalette(
+        key="blue",
+        label="Glacier Blue",
+        primary="#94BDD9",
+        secondary="#527DA4",
+        visor="#172336",
+        accent_soft="#CBE3F2",
+        limb_front="#527DA4",
+        limb_back="#3E6286",
+        eye_primary="#ECF4FA",
+        eye_muted="#A3C7E0",
+        accent_speak="#CBE3F2",
+        bubble_bg_top="#F3F8FC",
+        bubble_bg_bottom="#E7F0F7",
+        bubble_well="#DCE8F2",
+        bubble_raised="#DCE8F2",
+        bubble_raised_hover="#CCDDED",
+        bubble_raised_pressed="#B8CFE5",
+        bubble_keycap="#DCE8F2",
+        text_primary="#172336",
+        text_secondary="#3E5A78",
+        text_muted="#6382A3",
+        cta_bg="#172336",
+        cta_hover="#22344F",
+        cta_pressed="#101927",
+        cta_text="#F3F8FC",
+        pill_bg="#CEE0F0",
+        toggle_off_thumb="#6382A3",
+        mood_tints={
+            "angry": "#D94555",
+            "rage": "#E03830",
+            "annoyed": "#E08D4A",
+            "sad": "#34448A",
+            "sad_deep": "#212D63",
+            "dizzy": "#5FB58A",
+        },
+        mood_strength_strong=0.70,
+        mood_strength_soft=0.56,
+        tear_color="#DCF6FF",
+    ),
+    "red": CompanionPalette(
+        key="red",
+        label="Rose Red",
+        primary="#DC9EA5",
+        secondary="#A35964",
+        visor="#2B171F",
+        accent_soft="#F2CED2",
+        limb_front="#A35964",
+        limb_back="#7E414B",
+        eye_primary="#FAF0F1",
+        eye_muted="#E2B0B6",
+        accent_speak="#F2CED2",
+        bubble_bg_top="#FCF5F6",
+        bubble_bg_bottom="#F4E7E9",
+        bubble_well="#ECDADE",
+        bubble_raised="#ECDADE",
+        bubble_raised_hover="#E2C8CD",
+        bubble_raised_pressed="#D4B2B8",
+        bubble_keycap="#ECDADE",
+        text_primary="#2B171F",
+        text_secondary="#724450",
+        text_muted="#996472",
+        cta_bg="#2B171F",
+        cta_hover="#3D222D",
+        cta_pressed="#1E1016",
+        cta_text="#FCF5F6",
+        pill_bg="#EAD2D6",
+        toggle_off_thumb="#A36976",
+        mood_tints={
+            "angry": "#8E1626",
+            "rage": "#690D19",
+            "annoyed": "#D98A1C",
+            "sad": "#4B86CC",
+            "sad_deep": "#2F62A8",
+            "dizzy": "#54B082",
+        },
+        mood_strength_strong=0.68,
+        mood_strength_soft=0.48,
+        anger_mark_normal="#FFF0B8",
+        anger_mark_rage="#FFE666",
+        blush_rgb=(255, 118, 128),
+        flame_top="#FFE066",
+        flame_mid="#FF5E1A",
+        flame_bot="#8C1018",
+        annoyed_brow="#FFD09E",
+        angry_brow="#FF9E9E",
+    ),
+    "green": CompanionPalette(
+        key="green",
+        label="Sage Green",
+        primary="#98C4AE",
+        secondary="#50836C",
+        visor="#152620",
+        accent_soft="#CBE5D7",
+        limb_front="#50836C",
+        limb_back="#3B6653",
+        eye_primary="#EDF7F2",
+        eye_muted="#A6CEBA",
+        accent_speak="#CBE5D7",
+        bubble_bg_top="#F3F9F6",
+        bubble_bg_bottom="#E6F1EB",
+        bubble_well="#DAE8E0",
+        bubble_raised="#DAE8E0",
+        bubble_raised_hover="#C7DCD0",
+        bubble_raised_pressed="#B1CEBE",
+        bubble_keycap="#DAE8E0",
+        text_primary="#152620",
+        text_secondary="#3B6151",
+        text_muted="#5E8574",
+        cta_bg="#152620",
+        cta_hover="#203930",
+        cta_pressed="#0E1A16",
+        cta_text="#F3F9F6",
+        pill_bg="#CFE3D7",
+        toggle_off_thumb="#5E8C77",
+        mood_tints={
+            "angry": "#D94550",
+            "rage": "#E0382C",
+            "annoyed": "#DE8F44",
+            "sad": "#5A92D4",
+            "sad_deep": "#3D6FB0",
+            "dizzy": "#C4B840",
+        },
+        mood_strength_strong=0.62,
+        mood_strength_soft=0.48,
+        dizzy_eye_color="#E4FF80",
+    ),
+    "yellow": CompanionPalette(
+        key="yellow",
+        label="Honey Yellow",
+        primary="#DFCE89",
+        secondary="#A38B42",
+        visor="#292313",
+        accent_soft="#F2E7B8",
+        limb_front="#A38B42",
+        limb_back="#7E6A2E",
+        eye_primary="#FAF6E8",
+        eye_muted="#E4D69B",
+        accent_speak="#F2E7B8",
+        bubble_bg_top="#FCF9F0",
+        bubble_bg_bottom="#F4EEDA",
+        bubble_well="#ECE4C9",
+        bubble_raised="#ECE4C9",
+        bubble_raised_hover="#E0D5B2",
+        bubble_raised_pressed="#D2C396",
+        bubble_keycap="#ECE4C9",
+        text_primary="#292313",
+        text_secondary="#665730",
+        text_muted="#8C7A4A",
+        cta_bg="#292313",
+        cta_hover="#3C331D",
+        cta_pressed="#1C180D",
+        cta_text="#FCF9F0",
+        pill_bg="#EAE0BC",
+        toggle_off_thumb="#9E894E",
+        mood_tints={
+            "angry": "#C92D32",
+            "rage": "#9C1616",
+            "annoyed": "#C45222",
+            "sad": "#528CD4",
+            "sad_deep": "#3669AD",
+            "dizzy": "#4CA87B",
+        },
+        mood_strength_strong=0.65,
+        mood_strength_soft=0.48,
+        anger_mark_normal="#FFF2D6",
+        anger_mark_rage="#FFE666",
+        flame_top="#FF922B",
+        flame_mid="#E02D1B",
+        flame_bot="#750E12",
+        flame_inner_alpha=115,
+        annoyed_brow="#FFC499",
+    ),
+}
+
+_ACTIVE_PALETTE_KEY = "lavender"
+
+
+def get_companion_palette(name: str | None = None) -> CompanionPalette:
+    """Resolve a palette key to its CompanionPalette (defaults to 'lavender')."""
+    if name is None:
+        return COMPANION_PALETTES.get(_ACTIVE_PALETTE_KEY, COMPANION_PALETTES["lavender"])
+    key = str(name).strip().lower()
+    return COMPANION_PALETTES.get(key, COMPANION_PALETTES["lavender"])
+
+
+def set_active_companion_palette(name: str | None) -> CompanionPalette:
+    """Update the process-wide active Desktop Companion palette and return it."""
+    global _ACTIVE_PALETTE_KEY
+    pal = get_companion_palette(name or "lavender")
+    _ACTIVE_PALETTE_KEY = pal.key
+    return pal
+
+
+def get_active_companion_palette() -> CompanionPalette:
+    """Return the currently active Desktop Companion palette."""
+    return COMPANION_PALETTES.get(_ACTIVE_PALETTE_KEY, COMPANION_PALETTES["lavender"])
+
+
 class CompanionRenderer:
     """Pure Python QPainter renderer for the 96x96 Lavender Capsule Bot."""
 
@@ -562,6 +846,26 @@ class CompanionRenderer:
     ACCENT_SPEAK = QColor("#D8C9E8")
     ACCENT_TEAR = QColor("#7EB6E8")
     ACCENT_DIZZY = QColor("#98D4B0")
+
+    def __init__(self, palette: CompanionPalette | str | None = None) -> None:
+        self._palette: CompanionPalette = COMPANION_PALETTES["lavender"]
+        self.set_palette(palette if palette is not None else "lavender")
+
+    def set_palette(self, palette: CompanionPalette | str) -> None:
+        pal = palette if isinstance(palette, CompanionPalette) else get_companion_palette(palette)
+        self._palette = pal
+        self.PRIMARY_LAVENDER = QColor(pal.primary)
+        self.SECONDARY_PURPLE = QColor(pal.secondary)
+        self.MIDNIGHT_NAVY = QColor(pal.visor)
+        self.ACCENT_SOFT = QColor(pal.accent_soft)
+        self.LIMB_FRONT = QColor(pal.limb_front)
+        self.LIMB_BACK = QColor(pal.limb_back)
+        self.EYE_PRIMARY = QColor(pal.eye_primary)
+        self.EYE_MUTED = QColor(pal.eye_muted)
+        self.ACCENT_SPEAK = QColor(pal.accent_speak)
+        self.ACCENT_TEAR = QColor(pal.tear_color)
+        self.ACCENT_DIZZY = QColor(pal.dizzy_eye_color)
+        self.MOOD_TINTS = {k: QColor(v) for k, v in pal.mood_tints.items()}
 
     def render(self, painter: QPainter, pose: CompanionPose, size: float = 96.0) -> None:
         """Draw Capsule Bot into a 96x96 logical canvas scaled to `size`."""
@@ -607,9 +911,10 @@ class CompanionRenderer:
         w = 38.0 * pose.sx
         h = 7.0
         cx = 48.0 + pose.offset_x
+        base = QColor(self._palette.visor)
         grad = QRadialGradient(QPointF(cx, 82.0), w * 0.6)
-        grad.setColorAt(0.0, QColor(32, 36, 61, 56))
-        grad.setColorAt(1.0, QColor(32, 36, 61, 0))
+        grad.setColorAt(0.0, QColor(base.red(), base.green(), base.blue(), 56))
+        grad.setColorAt(1.0, QColor(base.red(), base.green(), base.blue(), 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(grad)
         painter.drawEllipse(QRectF(cx - w / 2, 82.0 - h / 2, w, h))
@@ -647,9 +952,9 @@ class CompanionRenderer:
         outer.closeSubpath()
 
         outer_grad = QLinearGradient(0.0, -46.0, 0.0, 28.0)
-        outer_grad.setColorAt(0.0, QColor("#FFD452"))
-        outer_grad.setColorAt(0.42, QColor("#FF6826"))
-        outer_grad.setColorAt(1.0, QColor("#C62222"))
+        outer_grad.setColorAt(0.0, QColor(self._palette.flame_top))
+        outer_grad.setColorAt(0.45, QColor(self._palette.flame_mid))
+        outer_grad.setColorAt(1.0, QColor(self._palette.flame_bot))
         painter.setBrush(outer_grad)
         painter.drawPath(outer)
 
@@ -665,13 +970,13 @@ class CompanionRenderer:
         inner.quadTo(28.0 + 1.5 * flick, -5.0, 26.0, 9.0)
         inner.quadTo(21.0, 17.0, 18.0, 21.0)
         inner.closeSubpath()
-        painter.setBrush(QColor(255, 226, 108, 175))
+        painter.setBrush(QColor(255, 226, 108, self._palette.flame_inner_alpha))
         painter.drawPath(inner)
 
     def _draw_anger_mark(self, painter: QPainter, fiery: bool = False) -> None:
         mark_pen = QPen(
-            QColor("#FFE066" if fiery else "#F28B82"),
-            1.8,
+            QColor(self._palette.anger_mark_rage if fiery else self._palette.anger_mark_normal),
+            1.9,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
         )
@@ -687,9 +992,13 @@ class CompanionRenderer:
         rect = QRectF(-25.0, -28.0, 50.0, 56.0)
 
         if head_mood in self.MOOD_TINTS:
-            strength = 0.58 if head_mood in ("rage", "angry", "sad_deep") else 0.38
+            strength = (
+                self._palette.mood_strength_strong
+                if head_mood in ("rage", "angry", "sad_deep")
+                else self._palette.mood_strength_soft
+            )
             top_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], strength)
-            mid_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], strength * 0.35)
+            mid_color = blend_color(self.PRIMARY_LAVENDER, self.MOOD_TINTS[head_mood], strength * 0.42)
         else:
             top_color = blend_color(self.PRIMARY_LAVENDER, self.ACCENT_SOFT, 0.35)
             mid_color = self.PRIMARY_LAVENDER
@@ -770,15 +1079,16 @@ class CompanionRenderer:
         ey = -4.0 + pose.gaze_y
 
         painter.setPen(Qt.PenStyle.NoPen)
+        br, bg, bb = self._palette.blush_rgb
         if pose.blush_mode == "soft":
-            painter.setBrush(QColor(242, 155, 178, 130))
+            painter.setBrush(QColor(br, bg, bb, 130))
             painter.drawEllipse(QPointF(-12.5, 1.5), 3.4, 2.0)
             painter.drawEllipse(QPointF(12.5, 1.5), 3.4, 2.0)
         elif pose.blush_mode == "pinch_left":
-            painter.setBrush(QColor(242, 130, 155, 170))
+            painter.setBrush(QColor(br, bg, bb, 175))
             painter.drawEllipse(QPointF(-13.5, 1.0), 4.0, 2.6)
         elif pose.blush_mode == "pinch_right":
-            painter.setBrush(QColor(242, 130, 155, 170))
+            painter.setBrush(QColor(br, bg, bb, 175))
             painter.drawEllipse(QPointF(13.5, 1.0), 4.0, 2.6)
 
         painter.setBrush(self.EYE_PRIMARY)
@@ -819,7 +1129,7 @@ class CompanionRenderer:
         elif pose.eye_mode in ("annoyed", "angry"):
             painter.drawRoundedRect(QRectF(ex_l - 2.8, ey - 1.0, 5.6, 4.2), 2.0, 2.0)
             painter.drawRoundedRect(QRectF(ex_r - 2.8, ey - 1.0, 5.6, 4.2), 2.0, 2.0)
-            brow_color = QColor("#E28E94") if pose.eye_mode == "angry" else QColor("#E5AE7E")
+            brow_color = QColor(self._palette.angry_brow if pose.eye_mode == "angry" else self._palette.annoyed_brow)
             pen = QPen(brow_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             tilt = 3.2 if pose.eye_mode == "angry" else 2.5
@@ -936,11 +1246,11 @@ class CompanionRenderer:
 
         # Persistent brow overlay during THINKING / SPEAKING / TAP_REACT / EYE_POKE / CHEEK_PINCH
         if pose.brow_overlay == "annoyed":
-            painter.setPen(QPen(QColor("#E5AE7E"), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(QColor(self._palette.annoyed_brow), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(ex_l - 3.5, ey - 5.0), QPointF(ex_l + 3.0, ey - 2.6))
             painter.drawLine(QPointF(ex_r + 3.5, ey - 5.0), QPointF(ex_r - 3.0, ey - 2.6))
         elif pose.brow_overlay == "angry":
-            painter.setPen(QPen(QColor("#FF8080"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(QColor(self._palette.angry_brow), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(ex_l - 3.8, ey - 5.6), QPointF(ex_l + 3.2, ey - 2.2))
             painter.drawLine(QPointF(ex_r + 3.8, ey - 5.6), QPointF(ex_r - 3.2, ey - 2.2))
         elif pose.brow_overlay == "sad":

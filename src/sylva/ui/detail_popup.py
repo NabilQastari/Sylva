@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, 
 
 from sylva.config import OperatingMode
 from sylva.ui.app_icon import load_app_icon
+from sylva.ui.companion_renderer import get_active_companion_palette
 from sylva.ui.companion_bubbles import (
     BUBBLE_BG_BOTTOM,
     BUBBLE_BG_TOP,
@@ -71,9 +72,10 @@ class DetailPopupWindow(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
 
+        pal = get_active_companion_palette()
         self.card = BorderlessCard(radius=16, parent=self)
         if self._companion_theme:
-            self.card.set_surface_colors(BUBBLE_BG_TOP, BUBBLE_BG_BOTTOM)
+            self.card.set_surface_colors(pal.bubble_bg_top, pal.bubble_bg_bottom)
         attach_soft_drop_shadow(self.card)
         outer.addWidget(self.card)
         card = self.card
@@ -87,7 +89,7 @@ class DetailPopupWindow(QWidget):
         header.setSpacing(8)
         header.addWidget(ModeDot(mode))
 
-        title_fg = BUBBLE_TEXT_PRIMARY if self._companion_theme else TEXT_PRIMARY
+        title_fg = pal.text_primary if self._companion_theme else TEXT_PRIMARY
         title_lbl = QLabel(title)
         title_lbl.setStyleSheet(
             f"color: {title_fg}; border: none; background: transparent; "
@@ -102,7 +104,7 @@ class DetailPopupWindow(QWidget):
         # Recessed answer viewport with subtle top inner shadow (no border)
         self.well = InnerShadowWell(radius=10, parent=card)
         if self._companion_theme:
-            self.well.set_well_colors(BUBBLE_WELL_BG, top_alpha=28, left_alpha=14)
+            self.well.set_well_colors(pal.bubble_well, top_alpha=28, left_alpha=14)
         well = self.well
         well_layout = QVBoxLayout(well)
         well_layout.setContentsMargins(12, 12, 12, 12)
@@ -117,11 +119,11 @@ class DetailPopupWindow(QWidget):
         self.viewer.setPlainText(body)
         if self._companion_theme:
             self.viewer.setStyleSheet(
-                f"QPlainTextEdit {{ background: transparent; color: {BUBBLE_TEXT_PRIMARY}; border: none; "
-                "selection-background-color: #B9A7D0; "
+                f"QPlainTextEdit {{ background: transparent; color: {pal.text_primary}; border: none; "
+                f"selection-background-color: {pal.primary}; "
                 "font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 12px; } "
                 "QScrollBar:vertical { background: transparent; width: 6px; border: none; } "
-                f"QScrollBar::handle:vertical {{ background: {BUBBLE_RAISED_HOVER}; border-radius: 3px; min-height: 24px; }} "
+                f"QScrollBar::handle:vertical {{ background: {pal.bubble_raised_hover}; border-radius: 3px; min-height: 24px; }} "
                 "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
             )
         else:

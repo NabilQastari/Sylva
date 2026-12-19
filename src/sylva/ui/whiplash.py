@@ -24,7 +24,14 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 
-from sylva.ui.companion_renderer import CompanionPose, CompanionRenderer, CompanionState, build_pose_for_state
+from sylva.ui.companion_renderer import (
+    CompanionPalette,
+    CompanionPose,
+    CompanionRenderer,
+    CompanionState,
+    build_pose_for_state,
+    get_active_companion_palette,
+)
 
 logger = logging.getLogger("sylva.ui.whiplash")
 
@@ -669,7 +676,12 @@ class WhiplashRenderer:
     CRACKER_TIP = QColor("#FFFDF8")
 
     def __init__(self) -> None:
-        self._companion_renderer = CompanionRenderer()
+        self._palette: CompanionPalette = get_active_companion_palette()
+        self._companion_renderer = CompanionRenderer(self._palette)
+
+    def set_palette(self, palette: CompanionPalette | str) -> None:
+        self._companion_renderer.set_palette(palette)
+        self._palette = self._companion_renderer._palette
 
     def render(
         self,
@@ -706,8 +718,9 @@ class WhiplashRenderer:
             height_above = max(0.0, gy - cy)
             shadow_scale = max(0.45, 1.0 - height_above / 160.0)
             shadow_alpha = max(20, int(62 * shadow_scale))
+            shadow_base = QColor(self._palette.visor)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(32, 36, 61, shadow_alpha))
+            painter.setBrush(QColor(shadow_base.red(), shadow_base.green(), shadow_base.blue(), shadow_alpha))
             painter.drawEllipse(QPointF(cx, gy + 34.0), 22.0 * shadow_scale, 4.5 * shadow_scale)
 
             painter.save()
@@ -730,8 +743,8 @@ class WhiplashRenderer:
             painter.save()
             painter.translate(physics.handle_x, physics.handle_y)
             painter.rotate(math.degrees(physics.handle_angle))
-            painter.setPen(QPen(QColor("#5F4E8A"), 1.2))
-            painter.setBrush(QColor("#7663A6"))
+            painter.setPen(QPen(QColor(self._palette.limb_back), 1.2))
+            painter.setBrush(QColor(self._palette.limb_front))
             painter.drawRoundedRect(QRectF(-8.0, -7.5, 13.0, 14.0), 5.5, 5.5)
             painter.restore()
 

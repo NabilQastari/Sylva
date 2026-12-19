@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from sylva.config import OperatingMode
+from sylva.ui.companion_renderer import get_active_companion_palette
 
 # Graphite neutral palette (no borders, depth via surface steps + light shadows)
 BG_PANEL = "#18181b"
@@ -293,20 +294,31 @@ class BorderlessToggle(QWidget):
         painter.setClipPath(track_path)
 
         if self._checked:
-            active_track = QColor("#20243D") if self._companion_theme else QColor("#5ca8e6")
-            thumb_color = QColor("#F5F3FA") if self._companion_theme else QColor("#0f1115")
+            if self._companion_theme:
+                pal = get_active_companion_palette()
+                active_track = QColor(pal.cta_bg)
+                thumb_color = QColor(pal.cta_text)
+            else:
+                active_track = QColor("#5ca8e6")
+                thumb_color = QColor("#0f1115")
             painter.fillPath(track_path, active_track)
             thumb_x = float(self.width() - 19)
         else:
-            off_bg = QColor("#E4DFF0") if self._companion_theme else QColor(BG_WELL)
-            shadow_alpha = 28 if self._companion_theme else 72
+            if self._companion_theme:
+                pal = get_active_companion_palette()
+                off_bg = QColor(pal.bubble_well)
+                shadow_alpha = 28
+                thumb_color = QColor(pal.toggle_off_thumb)
+            else:
+                off_bg = QColor(BG_WELL)
+                shadow_alpha = 72
+                thumb_color = QColor("#8e8e96")
             painter.fillPath(track_path, off_bg)
             # Subtle top inner shadow inside inactive track
             grad = QLinearGradient(0, 0, 0, 6)
             grad.setColorAt(0.0, QColor(0, 0, 0, shadow_alpha))
             grad.setColorAt(1.0, QColor(0, 0, 0, 0))
             painter.fillRect(QRectF(0, 0, self.width(), 6), grad)
-            thumb_color = QColor("#8E80B8") if self._companion_theme else QColor("#8e8e96")
             thumb_x = 3.0
 
         painter.setClipping(False)
@@ -484,7 +496,8 @@ class BorderlessAccordion(QWidget):
 
     def _apply_header_style(self) -> None:
         if self._companion_theme:
-            bg = "#D7CEE8" if self._hovered else "#E4DFF0"
+            pal = get_active_companion_palette()
+            bg = pal.bubble_raised_hover if self._hovered else pal.bubble_raised
         else:
             bg = BG_RAISED_HOVER if self._hovered else "#202025"
         self.header.setStyleSheet(
@@ -495,7 +508,8 @@ class BorderlessAccordion(QWidget):
         self._companion_theme = bool(enabled)
         self._apply_header_style()
         if self._companion_theme:
-            title_fg, status_fg, chev_fg = "#20243D", "#7E6FA8", "#534A75"
+            pal = get_active_companion_palette()
+            title_fg, status_fg, chev_fg = pal.text_primary, pal.text_muted, pal.text_secondary
         else:
             title_fg, status_fg, chev_fg = TEXT_PRIMARY, TEXT_MUTED, TEXT_SECONDARY
         self._chevron.set_color(chev_fg)

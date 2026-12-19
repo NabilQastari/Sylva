@@ -268,6 +268,9 @@ class SylvaApp:
     def sync_visual_mode_ui(self) -> DesktopCompanionWidget | None:
         """Create/show or tear down the Desktop Companion widget on the Qt UI thread."""
         if self.config.visual_mode == VisualMode.DESKTOP_COMPANION:
+            from sylva.ui.companion_renderer import set_active_companion_palette
+
+            set_active_companion_palette(self.config.companion.palette)
             created = False
             if self._companion is None:
                 from sylva.ui.companion_widget import DesktopCompanionWidget
@@ -275,6 +278,7 @@ class SylvaApp:
                 self._companion = DesktopCompanionWidget()
                 self._companion.set_default_anchor_immediate(self.config.companion.default_anchor)
                 created = True
+            self._companion.set_palette(self.config.companion.palette)
             self._companion.configure_whiplash(
                 root_dir=self.config.root_dir,
                 whip_length_px=self.config.whiplash_skill.whip_length_px,
@@ -307,7 +311,7 @@ class SylvaApp:
                 elif self.config.companion.default_anchor != self._companion.default_anchor:
                     self._companion.request_default_anchor(self.config.companion.default_anchor)
             if self._chat_window is not None:
-                self._chat_window.set_companion_theme(True)
+                self._chat_window.set_companion_theme(True, force=True)
                 self._companion.attach_quick_chat(self._chat_window)
                 if self._chat_window.isVisible() and not self._whiplash_active:
                     self._chat_window.anchor_to_rect(self._companion.visual_anchor_rect())
